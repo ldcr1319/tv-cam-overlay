@@ -1,0 +1,21 @@
+# Gradle & Android build artifacts
+.gradle/
+build/
+app/build/
+captures/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Generated builtin go2rtc binaries (built in CI)
+app/src/main/jniLibs/armeabi-v7a/libgo2rtc.so
+app/src/main/jniLibs/arm64-v8a/libgo2rtc.so
+.go2rtc-src/

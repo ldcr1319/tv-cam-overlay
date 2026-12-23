@@ -1,0 +1,73 @@
+name: Build Android TV APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      go2rtc_version:
+        description: "Built-in go2rtc tag (e.g. v1.11.0 or master)"
+        required: false
+        default: "v1.11.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go (for builtin go2rtc)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+
+      - name: Build builtin go2rtc binaries (armeabi-v7a & arm64-v8a)
+        env:
+          GO2RTC_TAG: ${{ github.event.inputs.go2rtc_version || 'v1.11.0' }}
+        run: |
+          set -euo pipefail
+          rm -rf .go2rtc-src
+          git clone --depth 1 --branch "${GO2RTC_TAG}" https://github.com/AlexxIT/go2rtc.git .go2rtc-src
+          cp scripts/android_dns_fix.go .go2rtc-src/android_dns_fix.go
+          mkdir -p app/src/main/jniLibs/armeabi-v7a app/src/main/jniLibs/arm64-v8a
+          cd .go2rtc-src
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -ldflags="-s -w" -trimpath -o ../app/src/main/jniLibs/armeabi-v7a/libgo2rtc.so .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -trimpath -o ../app/src/main/jniLibs/arm64-v8a/libgo2rtc.so .
+          cd ..
+          ls -lh app/src/main/jniLibs/armeabi-v7a/libgo2rtc.so app/src/main/jniLibs/arm64-v8a/libgo2rtc.so
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build release APKs (armeabi-v7a & arm64-v8a)
+        run: gradle assembleRelease --stacktrace
+
+      - name: Rename APKs for clarity
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk dist/tv-cam-overlay-armeabi-v7a-TCL-32bit.apk
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/tv-cam-overlay-arm64-v8a-64bit.apk
+          ls -lh dist/
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-cam-overlay-apks
+          path: dist/*.apk
+          retention-days: 30

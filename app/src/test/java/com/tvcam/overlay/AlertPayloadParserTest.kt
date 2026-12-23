@@ -1,0 +1,47 @@
+package com.tvcam.overlay
+
+import com.tvcam.overlay.model.AlertPayload
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AlertPayloadParserTest {
+
+    @Test
+    fun parsesAndClampsValues() {
+        val json = JSONObject(
+            """
+            {
+              "title": "小米看家助手",
+              "message": "检测到人形移动",
+              "stream": "xiaomi_zoom_sd",
+              "autoOpenOverlay": true,
+              "durationSec": 9999,
+              "bannerSec": 1,
+              "sound": false
+            }
+            """.trimIndent()
+        )
+        val payload = AlertPayload.fromJson(json)
+        assertEquals("小米看家助手", payload.title)
+        assertEquals("检测到人形移动", payload.message)
+        assertEquals("xiaomi_zoom_sd", payload.stream)
+        assertTrue(payload.autoOpenOverlay)
+        assertEquals(600, payload.durationSec)
+        assertEquals(2, payload.bannerSec)
+        assertFalse(payload.sound)
+    }
+
+    @Test
+    fun appliesDefaultsWhenFieldsMissing() {
+        val payload = AlertPayload.fromJson(JSONObject())
+        assertEquals("监控报警", payload.title)
+        assertEquals("收到监控报警事件", payload.message)
+        assertNull(payload.stream)
+        assertFalse(payload.autoOpenOverlay)
+        assertTrue(payload.sound)
+    }
+}

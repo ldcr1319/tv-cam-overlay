@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">看家小窗</string>
+    <string name="service_channel_name">看家小窗后台服务</string>
+    <string name="service_notification_title">看家小窗运行中</string>
+</resources>

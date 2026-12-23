@@ -1,0 +1,398 @@
+package com.tvcam.overlay.overlay
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.tvcam.overlay.R
+import com.tvcam.overlay.data.ConfigStore
+import com.tvcam.overlay.data.Go2RtcClient
+import com.tvcam.overlay.go2rtc.BuiltinGo2RtcManager
+import com.tvcam.overlay.model.AlertPayload
+import com.tvcam.overlay.model.AlertRecord
+import com.tvcam.overlay.model.AppConfig
+import com.tvcam.overlay.model.CameraItem
+import com.tvcam.overlay.model.CustomCamera
+import com.tvcam.overlay.model.OverlayConfig
+import com.tvcam.overlay.model.RoiConfig
+import com.tvcam.overlay.model.SourceMode
+import com.tvcam.overlay.ui.MainActivity
+import com.tvcam.overlay.util.NetworkUtils
+import com.tvcam.overlay.web.LocalWebServer
+import java.util.ArrayDeque
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
+
+class OverlayService : Service() {
+
+    lateinit var configStore: ConfigStore
+        private set
+    lateinit var builtinGo2Rtc: BuiltinGo2RtcManager
+        private set
+    lateinit var overlayController: OverlayController
+        private set
+
+    private var webServer: LocalWebServer? = null
+    private val ioExecutor = Executors.newCachedThreadPool()
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
+    private val alertHistory = ArrayDeque<AlertRecord>(MAX_ALERT_HISTORY)
+
+    @Volatile
+    private var cachedGo2RtcCameras: List<CameraItem> = emptyList()
+
+    @Volatile
+    var lastSyncError: String? = null
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        configStore = ConfigStore(this)
+        builtinGo2Rtc = BuiltinGo2RtcManager(this)
+        overlayController = OverlayController(
+            context = this,
+            onStateChange = { notifyListeners() },
+            onRoiAlert = { title, message, _ ->
+                recordAlert("roi", title, message)
+            }
+        )
+
+        startForegroundNotification()
+        startWebServer(configStore.get().webPort)
+
+        if (configStore.get().sourceMode == SourceMode.BUILTIN_GO2RTC) {
+            ioExecutor.execute {
+                builtinGo2Rtc.start()
+                builtinGo2Rtc.waitUntilHealthy()
+                refreshCamerasSync()
+            }
+        } else {
+            ioExecutor.execute { refreshCamerasSync() }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        instance = null
+        try {
+            webServer?.stop()
+        } catch (_: Exception) {
+        }
+        overlayController.releaseAll()
+        builtinGo2Rtc.stop()
+        ioExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    fun addStateListener(listener: () -> Unit) {
+        listeners.add(listener)
+    }
+
+    fun removeStateListener(listener: () -> Unit) {
+        listeners.remove(listener)
+    }
+
+    private fun notifyListeners() {
+        listeners.forEach { listener ->
+            try {
+                listener()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun getWebControlUrl(): String {
+        val ip = NetworkUtils.getLocalIpAddress() ?: "127.0.0.1"
+        return "http://$ip:${configStore.get().webPort}"
+    }
+
+    fun getBuiltinGo2RtcWebUrl(): String {
+        val ip = NetworkUtils.getLocalIpAddress() ?: "127.0.0.1"
+        return "http://$ip:${BuiltinGo2RtcManager.BUILTIN_HTTP_PORT}"
+    }
+
+    fun getEffectiveGo2RtcBaseUrl(cfg: AppConfig = configStore.get()): String {
+        return when (cfg.sourceMode) {
+            SourceMode.EXTERNAL_GO2RTC -> Go2RtcClient.normalizeBaseUrl(cfg.externalGo2RtcUrl)
+            SourceMode.BUILTIN_GO2RTC -> BuiltinGo2RtcManager.BUILTIN_BASE_URL
+        }
+    }
+
+    fun getEffectiveRtspPort(cfg: AppConfig = configStore.get()): Int {
+        return when (cfg.sourceMode) {
+            SourceMode.EXTERNAL_GO2RTC -> cfg.externalRtspPort
+            SourceMode.BUILTIN_GO2RTC -> BuiltinGo2RtcManager.BUILTIN_RTSP_PORT
+        }
+    }
+
+    fun getAllCameras(): List<CameraItem> {
+        val customs = configStore.get().customCameras.map {
+            CameraItem(
+                id = "custom:${it.id}",
+                name = it.name,
+                rtspUrl = it.rtspUrl,
+                sourceType = "custom"
+            )
+        }
+        return cachedGo2RtcCameras + customs
+    }
+
+    fun refreshCamerasAsync(onDone: ((Result<List<CameraItem>>) -> Unit)? = null) {
+        ioExecutor.execute {
+            val res = refreshCamerasSync()
+            onDone?.invoke(res)
+        }
+    }
+
+    fun refreshCamerasSync(): Result<List<CameraItem>> {
+        val cfg = configStore.get()
+        if (cfg.sourceMode == SourceMode.BUILTIN_GO2RTC && !builtinGo2Rtc.isRunning()) {
+            val startRes = builtinGo2Rtc.start()
+            if (startRes.isFailure) {
+                lastSyncError = startRes.exceptionOrNull()?.message
+                notifyListeners()
+                return Result.failure(startRes.exceptionOrNull()!!)
+            }
+            builtinGo2Rtc.waitUntilHealthy()
+        }
+
+        val baseUrl = getEffectiveGo2RtcBaseUrl(cfg)
+        val rtspPort = getEffectiveRtspPort(cfg)
+        val result = Go2RtcClient.fetchStreams(baseUrl, rtspPort)
+        if (result.isSuccess) {
+            cachedGo2RtcCameras = result.getOrDefault(emptyList())
+            lastSyncError = null
+        } else {
+            cachedGo2RtcCameras = emptyList()
+            lastSyncError = result.exceptionOrNull()?.message ?: "无法连接 go2rtc"
+        }
+        notifyListeners()
+        return Result.success(getAllCameras())
+    }
+
+    fun openCameraById(cameraId: String? = null, autoCloseAfterSec: Int? = null): Result<CameraItem> {
+        val cfg = configStore.get()
+        val cameras = getAllCameras()
+        val target = when {
+            !cameraId.isNullOrBlank() -> findCameraMatch(cameras, cameraId)
+            cfg.activeCameraId.isNotBlank() -> findCameraMatch(cameras, cfg.activeCameraId)
+            else -> cameras.firstOrNull()
+        } ?: return Result.failure(IllegalStateException("没有可用摄像头，请先配置 go2rtc 或自定义 RTSP"))
+
+        if (cfg.sourceMode == SourceMode.BUILTIN_GO2RTC && !builtinGo2Rtc.isRunning()) {
+            builtinGo2Rtc.start()
+            builtinGo2Rtc.waitUntilHealthy()
+        }
+
+        if (autoCloseAfterSec == null) {
+            configStore.update { it.copy(activeCameraId = target.id) }
+        }
+        val ok = overlayController.show(
+            camera = target,
+            overlayConfig = cfg.overlay,
+            roiConfig = cfg.roi,
+            autoCloseAfterSec = autoCloseAfterSec
+        )
+        if (!ok) {
+            return Result.failure(IllegalStateException("未授予悬浮窗权限，请按界面提示开启"))
+        }
+        notifyListeners()
+        return Result.success(target)
+    }
+
+    fun closeOverlay() {
+        overlayController.hide()
+        val cfg = configStore.get()
+        if (cfg.sourceMode == SourceMode.BUILTIN_GO2RTC && cfg.builtinAutoStopOnClose) {
+            ioExecutor.execute { builtinGo2Rtc.stop() }
+        }
+        notifyListeners()
+    }
+
+    fun updateOverlayConfig(updater: (OverlayConfig) -> OverlayConfig): AppConfig {
+        val updated = configStore.update { it.copy(overlay = updater(it.overlay).normalized()) }
+        overlayController.updateOverlayConfig(updated.overlay)
+        notifyListeners()
+        return updated
+    }
+
+    fun updateRoiConfig(updater: (RoiConfig) -> RoiConfig): AppConfig {
+        val updated = configStore.update { it.copy(roi = updater(it.roi).normalized()) }
+        overlayController.updateRoiConfig(updated.roi)
+        notifyListeners()
+        return updated
+    }
+
+    fun updateSourceSettings(
+        mode: SourceMode,
+        externalUrl: String?,
+        externalRtspPort: Int?,
+        builtinAutoStopOnClose: Boolean?,
+        autoStartOnBoot: Boolean?
+    ): AppConfig {
+        val updated = configStore.update { cfg ->
+            cfg.copy(
+                sourceMode = mode,
+                externalGo2RtcUrl = externalUrl?.trim()?.ifEmpty { cfg.externalGo2RtcUrl } ?: cfg.externalGo2RtcUrl,
+                externalRtspPort = externalRtspPort?.coerceIn(1, 65535) ?: cfg.externalRtspPort,
+                builtinAutoStopOnClose = builtinAutoStopOnClose ?: cfg.builtinAutoStopOnClose,
+                autoStartOnBoot = autoStartOnBoot ?: cfg.autoStartOnBoot
+            )
+        }
+        ioExecutor.execute {
+            if (updated.sourceMode == SourceMode.BUILTIN_GO2RTC) {
+                builtinGo2Rtc.start()
+                builtinGo2Rtc.waitUntilHealthy()
+            } else {
+                builtinGo2Rtc.stop()
+            }
+            refreshCamerasSync()
+        }
+        notifyListeners()
+        return updated
+    }
+
+    fun addOrUpdateCustomCamera(name: String, rtspUrl: String): AppConfig {
+        val cleanUrl = rtspUrl.trim()
+        val cleanName = name.trim().ifEmpty { "自定义摄像头" }
+        val id = System.currentTimeMillis().toString()
+        val updated = configStore.update { cfg ->
+            cfg.copy(customCameras = cfg.customCameras + CustomCamera(id, cleanName, cleanUrl))
+        }
+        notifyListeners()
+        return updated
+    }
+
+    fun removeCustomCamera(customId: String): AppConfig {
+        val cleanId = customId.removePrefix("custom:")
+        val updated = configStore.update { cfg ->
+            cfg.copy(customCameras = cfg.customCameras.filterNot { it.id == cleanId })
+        }
+        notifyListeners()
+        return updated
+    }
+
+    fun triggerWebhookAlert(payload: AlertPayload): Result<Unit> {
+        recordAlert("webhook", payload.title, payload.message)
+        overlayController.showAlertBanner(
+            title = payload.title,
+            message = payload.message,
+            bannerSec = payload.bannerSec,
+            playSound = payload.sound
+        )
+
+        if (payload.autoOpenOverlay) {
+            val streamKey = payload.stream
+            val openRes = if (!streamKey.isNullOrBlank() && streamKey.startsWith("rtsp://", ignoreCase = true)) {
+                val adHoc = CameraItem(
+                    id = "adhoc",
+                    name = payload.title,
+                    rtspUrl = streamKey,
+                    sourceType = "custom"
+                )
+                val cfg = configStore.get()
+                val ok = overlayController.show(adHoc, cfg.overlay, cfg.roi, payload.durationSec)
+                if (ok) Result.success(adHoc) else Result.failure(IllegalStateException("无悬浮窗权限"))
+            } else {
+                openCameraById(streamKey, autoCloseAfterSec = payload.durationSec)
+            }
+            if (openRes.isFailure) {
+                return Result.failure(openRes.exceptionOrNull()!!)
+            }
+        }
+        notifyListeners()
+        return Result.success(Unit)
+    }
+
+    fun getAlertHistory(): List<AlertRecord> {
+        synchronized(alertHistory) {
+            return alertHistory.toList()
+        }
+    }
+
+    private fun recordAlert(source: String, title: String, message: String) {
+        synchronized(alertHistory) {
+            if (alertHistory.size >= MAX_ALERT_HISTORY) {
+                alertHistory.removeLast()
+            }
+            alertHistory.addFirst(AlertRecord(System.currentTimeMillis(), source, title, message))
+        }
+        notifyListeners()
+    }
+
+    private fun findCameraMatch(cameras: List<CameraItem>, key: String): CameraItem? {
+        return cameras.firstOrNull { it.id == key }
+            ?: cameras.firstOrNull { it.name.equals(key, ignoreCase = true) }
+            ?: cameras.firstOrNull { it.id.equals("go2rtc:$key", ignoreCase = true) }
+    }
+
+    private fun startWebServer(port: Int) {
+        try {
+            webServer?.stop()
+            webServer = LocalWebServer(this, port).apply {
+                start(5000, false)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startForegroundNotification() {
+        val channelId = "tv_cam_overlay_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                channelId,
+                getString(R.string.service_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            )
+            nm.createNotificationChannel(channel)
+        }
+
+        val launchIntent = Intent(this, MainActivity::class.java)
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pendingIntent = PendingIntent.getActivity(this, 0, launchIntent, pendingFlags)
+
+        val notification: Notification = NotificationCompat.Builder(this, channelId)
+            .setContentTitle(getString(R.string.service_notification_title))
+            .setContentText("手机访问 ${getWebControlUrl()} 控制悬浮窗")
+            .setSmallIcon(R.drawable.ic_launcher_fg)
+            .setOngoing(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 1001
+        private const val MAX_ALERT_HISTORY = 30
+
+        @Volatile
+        var instance: OverlayService? = null
+            private set
+
+        fun start(context: Context) {
+            val intent = Intent(context.applicationContext, OverlayService::class.java)
+            ContextCompat.startForegroundService(context.applicationContext, intent)
+        }
+    }
+}
