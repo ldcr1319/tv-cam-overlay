@@ -11,8 +11,18 @@ android {
         applicationId = "com.tvcam.overlay"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
+    }
+
+    signingConfigs {
+        create("release") {
+            // 固定签名证书，确保 GitHub Actions 每次构建的 APK 指纹一致，支持直接覆盖安装保留配置
+            storeFile = file(System.getenv("SIGNING_STORE_FILE") ?: "tvcam-signing.jks")
+            storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "tvcam123456"
+            keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "tvcam"
+            keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "tvcam123456"
+        }
     }
 
     buildTypes {
@@ -22,8 +32,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // 使用调试签名方便直接侧载；如需正式签名可在 CI 中注入 keystore
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isMinifyEnabled = false
