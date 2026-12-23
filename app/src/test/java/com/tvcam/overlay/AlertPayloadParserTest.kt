@@ -1,6 +1,7 @@
 package com.tvcam.overlay
 
 import com.tvcam.overlay.model.AlertPayload
+import com.tvcam.overlay.model.AppConfig
 import com.tvcam.overlay.web.LocalWebServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -59,5 +60,17 @@ class AlertPayloadParserTest {
         val parsed = AlertPayload.fromJson(JSONObject(decoded))
         assertEquals("小米看家助手 · 人形提醒", parsed.title)
         assertEquals("客厅检测到画面变动", parsed.message)
+    }
+
+    @Test
+    fun normalizesBannerBgColorAndTheme() {
+        assertEquals("#E61D4ED8", AppConfig.normalizeHexColor("#e61d4ed8"))
+        assertEquals("#FF00AA", AppConfig.normalizeHexColor("#ff00aa"))
+        assertEquals(AppConfig.DEFAULT_ALERT_BG_COLOR, AppConfig.normalizeHexColor("not-a-color"))
+        assertEquals("light", AppConfig.normalizeTheme("LIGHT"))
+        assertEquals("dark", AppConfig.normalizeTheme("unknown"))
+
+        val payload = AlertPayload.fromJson(JSONObject("""{"title":"t","message":"m","bgColor":"#cc15803d"}"""))
+        assertEquals("#CC15803D", payload.bgColor)
     }
 }

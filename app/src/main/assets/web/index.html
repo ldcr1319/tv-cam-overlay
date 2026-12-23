@@ -1,121 +1,251 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>看家小窗 · 局域网控制台</title>
+<title>看家小窗 · 控制台</title>
+<script>
+  try {
+    const savedTheme = localStorage.getItem('tvcam_theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') {
+      document.documentElement.setAttribute('data-theme', savedTheme);
+    }
+  } catch (e) {}
+</script>
 <style>
-  :root {
+  :root, html[data-theme="dark"] {
     --bg: #0b1220;
-    --card: #151f32;
+    --header-bg: rgba(11, 18, 32, 0.92);
+    --card: #141e30;
     --card2: #1c2940;
-    --border: #2a3a58;
+    --input-bg: #0c1424;
+    --stage-bg: #070d18;
+    --border: #263652;
     --accent: #38bdf8;
+    --accent-solid: #0284c7;
+    --accent-soft: rgba(56, 189, 248, 0.16);
     --green: #22c55e;
+    --green-soft: rgba(34, 197, 94, 0.16);
     --red: #ef4444;
+    --red-soft: rgba(239, 68, 68, 0.16);
     --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.18);
     --text: #f1f5f9;
     --muted: #94a3b8;
+    --shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
   }
+  html[data-theme="light"] {
+    --bg: #f1f5f9;
+    --header-bg: rgba(255, 255, 255, 0.92);
+    --card: #ffffff;
+    --card2: #f8fafc;
+    --input-bg: #f8fafc;
+    --stage-bg: #e2e8f0;
+    --border: #dbe3ee;
+    --accent: #0284c7;
+    --accent-solid: #0284c7;
+    --accent-soft: rgba(2, 132, 199, 0.12);
+    --green: #16a34a;
+    --green-soft: rgba(22, 163, 74, 0.14);
+    --red: #dc2626;
+    --red-soft: rgba(220, 38, 38, 0.12);
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.14);
+    --text: #0f172a;
+    --muted: #64748b;
+    --shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  }
+
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
-    margin: 0; padding: 0 0 76px;
+    margin: 0; padding: 0 0 78px;
     background: var(--bg); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: 14px;
+    transition: background-color 0.2s, color 0.2s;
   }
+
   header {
     position: sticky; top: 0; z-index: 20;
-    background: rgba(11, 18, 32, 0.94); backdrop-filter: blur(8px);
+    background: var(--header-bg); backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--border);
-    padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;
+    padding: 11px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
   }
-  header h1 { margin: 0; font-size: 17px; }
-  .badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--card2); color: var(--accent); }
-  .badge.ok { background: rgba(34,197,94,0.16); color: var(--green); }
-  .badge.warn { background: rgba(245,158,11,0.18); color: var(--amber); }
-  .badge.err { background: rgba(239,68,68,0.18); color: var(--red); }
+  header h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: 0.2px; }
+  .header-right { display: flex; align-items: center; gap: 8px; }
+  .badge {
+    font-size: 12px; padding: 4px 10px; border-radius: 999px;
+    background: var(--card2); color: var(--accent); border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .badge.ok { background: var(--green-soft); color: var(--green); border-color: transparent; }
+  .badge.warn { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+  .badge.err { background: var(--red-soft); color: var(--red); border-color: transparent; }
 
-  main { max-width: 680px; margin: 0 auto; padding: 14px; }
+  .theme-btn {
+    border: 1px solid var(--border); background: var(--card2); color: var(--text);
+    border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+  }
+
+  main { max-width: 680px; margin: 0 auto; padding: 12px 14px; }
   .panel { display: none; }
   .panel.active { display: block; }
 
   .card {
     background: var(--card); border: 1px solid var(--border);
-    border-radius: 14px; padding: 14px; margin-bottom: 14px;
+    border-radius: 14px; padding: 14px; margin-bottom: 12px;
+    box-shadow: var(--shadow);
   }
-  .card-title { font-size: 15px; font-weight: 600; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
-  .muted { color: var(--muted); font-size: 12px; }
+  .card-title {
+    font-size: 15px; font-weight: 600; margin: 0 0 10px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .muted { color: var(--muted); font-size: 12px; line-height: 1.45; }
 
-  .row { display: flex; gap: 10px; align-items: center; }
+  .row { display: flex; gap: 8px; align-items: center; }
   .row > * { flex: 1; }
   .btn {
     border: 1px solid var(--border); background: var(--card2); color: var(--text);
-    padding: 10px 12px; border-radius: 10px; font-size: 14px; font-weight: 500;
+    padding: 10px 10px; border-radius: 10px; font-size: 13px; font-weight: 500;
     cursor: pointer; text-align: center; text-decoration: none; display: inline-block;
+    transition: transform 0.08s, opacity 0.12s;
   }
-  .btn:active { opacity: 0.78; }
-  .btn.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
-  .btn.danger { background: rgba(239,68,68,0.2); border-color: #ef4444; color: #fecaca; }
-  .btn.success { background: rgba(34,197,94,0.2); border-color: #22c55e; color: #bbf7d0; }
-  .btn.sm { padding: 6px 10px; font-size: 12px; }
+  .btn:active { transform: scale(0.98); opacity: 0.82; }
+  .btn.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
+  .btn.danger { background: var(--red-soft); border-color: var(--red); color: var(--red); }
+  .btn.success { background: var(--green-soft); border-color: var(--green); color: var(--green); }
+  .btn.sm { padding: 7px 10px; font-size: 12px; border-radius: 8px; }
+  .btn.pill-active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
-  .cam-list { display: flex; flex-direction: column; gap: 8px; }
-  .cam-item {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 10px 12px; border-radius: 10px; background: var(--card2); border: 1px solid var(--border);
-    cursor: pointer;
+  /* 步进微调 + 防滑屏误触滑块 */
+  .stepper-row {
+    display: flex; align-items: center; gap: 10px; margin-top: 8px;
   }
-  .cam-item.active { border-color: var(--accent); background: rgba(56,189,248,0.14); }
+  .step-btn {
+    width: 36px; height: 34px; flex: 0 0 36px;
+    border: 1px solid var(--border); background: var(--card2); color: var(--text);
+    border-radius: 9px; font-size: 18px; font-weight: 600; line-height: 1;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .step-btn:active { opacity: 0.75; }
 
-  /* 拖动模拟屏 */
+  /* 关键防误触：轨道不响应点按/滑动，仅精确捏住滑块圆点时才拖动，避免上下滑屏误改参数 */
+  input[type="range"].safe-range {
+    -webkit-appearance: none; appearance: none;
+    flex: 1; height: 6px; border-radius: 999px;
+    background: var(--border); outline: none;
+    pointer-events: none;
+    touch-action: pan-y;
+  }
+  input[type="range"].safe-range::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 24px; height: 24px; border-radius: 50%;
+    background: var(--accent); border: 3px solid var(--card);
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35);
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+  }
+  input[type="range"].safe-range::-moz-range-thumb {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--accent); border: 3px solid var(--card);
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35);
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+  }
+
+  /* 拖动模拟屏：空白区域允许正常上下滚屏，仅按住蓝色小窗本体才拖动 */
   .tv-stage {
     position: relative; width: 100%; aspect-ratio: 16 / 9;
-    background: #060b14; border: 1px solid var(--border); border-radius: 10px;
-    overflow: hidden; touch-action: none; user-select: none; margin-bottom: 12px;
+    background: var(--stage-bg); border: 1px solid var(--border); border-radius: 10px;
+    overflow: hidden; touch-action: pan-y; user-select: none; margin-bottom: 10px;
   }
   .tv-stage-label {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    color: rgba(148,163,184,0.28); font-size: 13px; pointer-events: none;
+    color: var(--muted); opacity: 0.48; font-size: 12px; pointer-events: none; padding: 0 12px; text-align: center;
   }
   .tv-pip {
-    position: absolute; background: rgba(56,189,248,0.34); border: 2px solid var(--accent);
+    position: absolute; background: rgba(56, 189, 248, 0.38); border: 2px solid var(--accent);
     border-radius: 6px; display: flex; align-items: center; justify-content: center;
-    font-size: 11px; color: #fff; cursor: grab;
+    font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.6);
+    cursor: grab; touch-action: none;
   }
 
-  .grid9 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .grid9 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+
+  .cam-list { display: flex; flex-direction: column; gap: 8px; }
+  .cam-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 10px 12px; border-radius: 10px; background: var(--card2); border: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .cam-item.active { border-color: var(--accent); background: var(--accent-soft); }
+
   .field { margin-bottom: 12px; }
+  .field:last-child { margin-bottom: 0; }
   .field label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; color: var(--muted); }
   input[type="text"], input[type="number"], textarea, select {
-    width: 100%; background: #0b1220; border: 1px solid var(--border);
+    width: 100%; background: var(--input-bg); border: 1px solid var(--border);
     color: var(--text); border-radius: 9px; padding: 9px 11px; font-size: 14px;
   }
-  textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; min-height: 150px; }
-  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; min-height: 140px; }
+
   .switch-row {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 8px 0; border-bottom: 1px solid rgba(42,58,88,0.5);
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 9px 0; border-bottom: 1px solid var(--border);
   }
-  .switch-row:last-child { border-bottom: none; }
-  input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); }
+  .switch-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .switch-row:first-child { padding-top: 2px; }
+  input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); flex-shrink: 0; }
+
+  /* 设置页折叠分组 */
+  details.group {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; margin-bottom: 12px; box-shadow: var(--shadow); overflow: hidden;
+  }
+  details.group > summary {
+    list-style: none; padding: 14px; font-size: 15px; font-weight: 600;
+    cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+    user-select: none;
+  }
+  details.group > summary::-webkit-details-marker { display: none; }
+  details.group > summary::after {
+    content: "展开"; font-size: 12px; font-weight: 400; color: var(--muted);
+  }
+  details.group[open] > summary::after { content: "收起"; }
+  details.group[open] > summary { border-bottom: 1px solid var(--border); }
+  .group-body { padding: 14px; }
+
+  /* 颜色选择与横幅预览 */
+  .color-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .swatch {
+    width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--border);
+    cursor: pointer; position: relative;
+  }
+  .swatch.active { border-color: var(--accent); transform: scale(1.12); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .banner-preview {
+    border-radius: 12px; padding: 11px 14px; margin-bottom: 12px;
+    border: 1.5px solid rgba(255,255,255,0.4);
+  }
 
   /* ROI 画布 */
   .roi-wrap {
     position: relative; width: 100%; aspect-ratio: 16 / 9;
-    background: #060b14; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--stage-bg); border: 1px solid var(--border); border-radius: 10px;
     overflow: hidden; touch-action: none; user-select: none; margin-bottom: 10px;
   }
   .roi-wrap img { width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; }
   .roi-box {
-    position: absolute; border: 2px solid #ef4444; background: rgba(239,68,68,0.22);
+    position: absolute; border: 2px solid #ef4444; background: rgba(239, 68, 68, 0.22);
     pointer-events: none;
   }
 
   .log-box {
-    background: #060b14; border: 1px solid var(--border); border-radius: 10px;
-    padding: 10px; font-family: monospace; font-size: 11px; max-height: 180px;
-    overflow: auto; white-space: pre-wrap; word-break: break-all; color: #cbd5e1;
+    background: var(--input-bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; max-height: 170px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    color: var(--text);
   }
   .alert-item {
     padding: 8px 10px; border-radius: 8px; background: var(--card2); margin-bottom: 8px;
@@ -124,61 +254,62 @@
 
   nav.tabs {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
-    background: rgba(15, 23, 42, 0.96); border-top: 1px solid var(--border);
-    display: flex;
+    background: var(--header-bg); backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border); display: flex;
   }
   nav.tabs button {
     flex: 1; border: none; background: transparent; color: var(--muted);
-    padding: 12px 4px; font-size: 13px; cursor: pointer;
+    padding: 13px 4px; font-size: 14px; font-weight: 500; cursor: pointer;
   }
-  nav.tabs button.active { color: var(--accent); font-weight: 600; border-top: 2px solid var(--accent); }
+  nav.tabs button.active { color: var(--accent); font-weight: 700; border-top: 2px solid var(--accent); }
 
   #toast {
-    position: fixed; top: 62px; left: 50%; transform: translateX(-50%);
-    background: rgba(15,23,42,0.95); border: 1px solid var(--accent);
-    color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 13px;
-    display: none; z-index: 99;
+    position: fixed; top: 58px; left: 50%; transform: translateX(-50%);
+    background: var(--card); border: 1px solid var(--accent);
+    color: var(--text); padding: 8px 16px; border-radius: 999px; font-size: 13px;
+    box-shadow: var(--shadow); display: none; z-index: 99; white-space: nowrap;
   }
 </style>
 </head>
 <body>
 <header>
   <h1>看家小窗</h1>
-  <span id="statusBadge" class="badge">连接中...</span>
+  <div class="header-right">
+    <span id="statusBadge" class="badge">连接中...</span>
+    <button id="btnThemeToggle" class="theme-btn" onclick="quickToggleTheme()">☀️ 白天</button>
+  </div>
 </header>
 <div id="toast"></div>
 
 <main>
-  <!-- Tab 1: 浮窗控制 -->
-  <section id="tab-overlay" class="panel active">
-    <div id="permWarn" class="card" style="display:none; border-color:#ef4444;">
-      <div class="card-title" style="color:#fca5a5;">电视未授予悬浮窗权限</div>
-      <div class="muted">TCL 电视如隐藏授权页面，请在电脑执行：<br/><code>adb shell appops set com.tvcam.overlay SYSTEM_ALERT_WINDOW allow</code></div>
+  <!-- ==================== Tab 1: 主页（极简高频控制） ==================== -->
+  <section id="tab-home" class="panel active">
+    <div id="permWarn" class="card" style="display:none; border-color:var(--red);">
+      <div class="card-title" style="color:var(--red);">电视未授予悬浮窗权限</div>
+      <div class="muted">TCL 电视如隐藏授权入口，请执行一次 ADB：<br/><code>adb shell appops set com.tvcam.overlay SYSTEM_ALERT_WINDOW allow</code></div>
     </div>
 
+    <!-- 快捷开关 -->
     <div class="card">
       <div class="card-title">
-        <span>悬浮窗状态</span>
+        <span>浮窗状态</span>
         <span id="playerStateText" class="muted">未开启</span>
       </div>
       <div class="row">
         <button id="btnToggle" class="btn primary" onclick="toggleOverlay()">开启浮窗</button>
         <button id="btnStealth" class="btn success" onclick="startStealth()">隐身守望</button>
         <button class="btn" onclick="apiPost('/api/overlay/reconnect').then(()=>toast('已发起重连'))">重连</button>
-        <button class="btn" onclick="testSound()">测试铃声</button>
       </div>
-      <div id="debugInfoText" class="muted" style="margin-top:8px;">诊断：等待状态</div>
     </div>
 
+    <!-- 窗口位置设置 -->
     <div class="card">
-      <div class="card-title"><span>选择摄像头 / 码流</span><span><span id="camCount" class="muted" style="margin-right:8px;">0 个</span><button class="btn sm" onclick="refreshStreams()">刷新</button></span></div>
-      <div id="camList" class="cam-list"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-title"><span>位置控制（拖动小窗或点九宫格）</span></div>
+      <div class="card-title">
+        <span>窗口位置</span>
+        <span class="muted">捏住蓝框拖动或点九宫格</span>
+      </div>
       <div id="tvStage" class="tv-stage">
-        <div class="tv-stage-label">按住蓝色小窗拖动，松手即同步到电视</div>
+        <div class="tv-stage-label">滑动空白区可正常滚动页面 · 仅按住蓝框才移动小窗</div>
         <div id="tvPip" class="tv-pip">小窗</div>
       </div>
       <div class="grid9">
@@ -194,256 +325,372 @@
       </div>
     </div>
 
+    <!-- 浮窗尺寸与音量大小 -->
     <div class="card">
-      <div class="card-title"><span>尺寸、音量与解码</span></div>
-      <div class="row" style="margin-bottom:10px;">
-        <button class="btn sm" onclick="setSize(22)">小窗 22%</button>
-        <button class="btn sm" onclick="setSize(34)">中窗 34%</button>
-        <button class="btn sm" onclick="setSize(50)">放大 50%</button>
+      <div class="card-title">
+        <span>浮窗尺寸</span>
+        <span id="sizeVal" class="badge">26%</span>
+      </div>
+      <div class="row">
+        <button class="btn sm" onclick="setSize(22)">22%</button>
+        <button class="btn sm" onclick="setSize(32)">32%</button>
+        <button class="btn sm" onclick="setSize(48)">48%</button>
         <button class="btn sm" onclick="setSize(100)">全屏</button>
       </div>
-      <div class="field">
-        <label><span>浮窗尺寸</span><span id="sizeVal">26%</span></label>
-        <input id="rngSize" type="range" min="15" max="100" value="26" oninput="sizeVal.textContent=this.value+'%'; renderStage()" onchange="saveOverlay({sizePercent:+this.value})" />
+      <div class="stepper-row">
+        <button class="step-btn" onclick="stepSize(-2)">−</button>
+        <input id="rngSize" class="safe-range" type="range" min="15" max="100" value="26"
+          oninput="sizeVal.textContent=this.value+'%'; renderStage()"
+          onchange="saveOverlay({sizePercent:+this.value})" />
+        <button class="step-btn" onclick="stepSize(2)">+</button>
       </div>
-      <div class="switch-row">
-        <span>开启摄像头声音（播放实时拾音）</span>
+
+      <div style="height:14px;"></div>
+      <div class="card-title">
+        <span>音量大小</span>
+        <span id="volVal" class="badge">0%</span>
+      </div>
+      <div class="switch-row" style="border-bottom:none; padding:2px 0 8px;">
+        <span>开启摄像头声音</span>
         <input id="chkAudioOn" type="checkbox" onchange="toggleAudioSwitch(this.checked)" />
       </div>
-      <div class="row" style="margin:8px 0;">
+      <div class="row">
         <button class="btn sm" onclick="setVol(0)">静音</button>
         <button class="btn sm" onclick="setVol(50)">50%</button>
         <button class="btn sm" onclick="setVol(100)">100%</button>
-        <button class="btn sm" onclick="setVol(150)">150%增益</button>
+        <button class="btn sm" onclick="setVol(150)">150%</button>
       </div>
-      <div class="field">
-        <label><span>摄像头音量</span><span id="volVal">0%</span></label>
-        <input id="rngVol" type="range" min="0" max="150" value="0" oninput="volVal.textContent=this.value+'%'; document.getElementById('chkAudioOn').checked=(+this.value>0)" onchange="saveOverlay({volume:+this.value})" />
+      <div class="stepper-row">
+        <button class="step-btn" onclick="stepVol(-10)">−</button>
+        <input id="rngVol" class="safe-range" type="range" min="0" max="150" value="0"
+          oninput="volVal.textContent=this.value+'%'; document.getElementById('chkAudioOn').checked=(+this.value>0)"
+          onchange="saveOverlay({volume:+this.value})" />
+        <button class="step-btn" onclick="stepVol(10)">+</button>
       </div>
-      <div class="field">
-        <label><span>网络缓冲（越小越低延迟）</span><span id="cacheVal">350 ms</span></label>
-        <input id="rngCache" type="range" min="150" max="1500" step="50" value="350" oninput="cacheVal.textContent=this.value+' ms'" onchange="saveOverlay({networkCachingMs:+this.value})" />
-      </div>
-      <div class="switch-row">
-        <span>显示小窗底栏状态</span>
+
+      <div style="height:10px;"></div>
+      <div class="switch-row" style="border-top:1px solid var(--border); padding-top:12px;">
+        <span>显示摄像头底部状态栏</span>
         <input id="chkBottomBar" type="checkbox" onchange="saveOverlay({showBottomBar:this.checked})" />
       </div>
-      <div class="switch-row">
-        <span>启用硬件解码（看电影时若小窗暂停请保持关闭）</span>
-        <input id="chkHwDecode" type="checkbox" onchange="saveOverlay({hardwareDecode:this.checked})" />
-      </div>
-      <div class="switch-row">
-        <span>兼容渲染模式（SurfaceView，若画面透明/黑屏请开启）</span>
-        <input id="chkSurfaceView" type="checkbox" onchange="saveOverlay({useSurfaceView:this.checked})" />
-      </div>
     </div>
-  </section>
 
-  <!-- Tab 2: 区域报警 & Webhook -->
-  <section id="tab-alert" class="panel">
+    <!-- 最下面：摄像头 / 码流切换 -->
     <div class="card">
       <div class="card-title">
-        <span>端侧区域变动监测（ROI）</span>
-        <button class="btn sm primary" onclick="reloadSnapshot()">截取当前画面</button>
+        <span>摄像头 / 码流切换</span>
+        <span>
+          <span id="camCount" class="muted" style="margin-right:8px;">0 个</span>
+          <button class="btn sm" onclick="refreshStreams()">刷新</button>
+        </span>
       </div>
-      <div id="roiWrap" class="roi-wrap">
-        <img id="roiImg" alt="点击“截取当前画面”获取电视小窗画面" />
-        <div id="roiBox" class="roi-box"></div>
-      </div>
-      <div class="muted" id="roiCoordHint" style="margin-bottom:10px;">在画面上拖动框选警戒区域（需电视已开启小窗）</div>
-
-      <div class="switch-row">
-        <span>开启区域变动文字报警</span>
-        <input id="chkRoiEnabled" type="checkbox" />
-      </div>
-      <div class="switch-row">
-        <span>平时隐藏小窗，有画面变动才自动弹出</span>
-        <input id="chkRoiAutoPopup" type="checkbox" />
-      </div>
-      <div class="switch-row">
-        <span>报警附带柔和叮咚提示音</span>
-        <input id="chkRoiSound" type="checkbox" />
-      </div>
-      <div class="row" style="margin-top:10px;">
-        <div class="field">
-          <label><span>弹出后显示时长(秒)</span></label>
-          <input id="inpRoiPopupDur" type="number" min="5" max="600" value="20" />
-        </div>
-        <div class="field">
-          <label><span>弹出时摄像头音量</span><span id="roiPopupVolVal">80%</span></label>
-          <input id="rngRoiPopupVol" type="range" min="0" max="150" value="80" oninput="roiPopupVolVal.textContent=this.value+'%'" />
-        </div>
-      </div>
-      <div class="field" style="margin-top:10px;">
-        <label><span>灵敏度（越高越容易触发）</span><span id="roiSensVal">55</span></label>
-        <input id="rngRoiSens" type="range" min="1" max="100" value="55" oninput="roiSensVal.textContent=this.value" />
-      </div>
-      <div class="row">
-        <div class="field">
-          <label><span>连续防抖帧数</span></label>
-          <input id="inpRoiFrames" type="number" min="1" max="10" value="2" />
-        </div>
-        <div class="field">
-          <label><span>冷却时间(秒)</span></label>
-          <input id="inpRoiCooldown" type="number" min="3" max="300" value="15" />
-        </div>
-        <div class="field">
-          <label><span>横幅停留(秒)</span></label>
-          <input id="inpRoiBanner" type="number" min="2" max="60" value="6" />
-        </div>
-      </div>
-      <div class="field">
-        <label><span>报警标题</span></label>
-        <input id="inpRoiTitle" type="text" value="画面变动提醒" />
-      </div>
-      <div class="field">
-        <label><span>报警文字内容</span></label>
-        <input id="inpRoiMsg" type="text" value="警戒区域检测到画面变动" />
-      </div>
-      <div class="row">
-        <button class="btn primary" onclick="saveRoi()">保存区域设置</button>
-        <button class="btn success" onclick="saveRoiAndStealth()">保存并隐身守望</button>
-        <button class="btn" onclick="sendTestAlert()">测试文字</button>
-        <button class="btn" onclick="testSound()">测试铃声</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-title"><span>最近报警记录</span><span id="motionLive" class="muted">实时变动率 0%</span></div>
-      <div id="alertList"><div class="muted">暂无报警记录</div></div>
+      <div id="camList" class="cam-list"></div>
     </div>
   </section>
 
-  <!-- Tab 3: 数据源与设备 -->
-  <section id="tab-source" class="panel">
-    <div class="card">
-      <div class="card-title"><span>双模式运行选择</span></div>
-      <div class="field">
-        <label><span>go2rtc 运行位置</span></label>
-        <select id="selMode" onchange="toggleModePanels()">
-          <option value="external">模式 A：外部 NAS / 局域网 go2rtc（推荐，电视零开销）</option>
-          <option value="builtin">模式 B：电视内置 go2rtc（免 NAS 独立运行）</option>
-        </select>
-      </div>
+  <!-- ==================== Tab 2: 设置（低频与高级配置汇总） ==================== -->
+  <section id="tab-settings" class="panel">
 
-      <div id="externalBox">
+    <!-- 1. 外观主题与推送文字颜色 -->
+    <details class="group" open>
+      <summary>外观主题与推送文字颜色</summary>
+      <div class="group-body">
         <div class="field">
-          <label><span>NAS go2rtc HTTP 地址</span></label>
-          <input id="inpExtUrl" type="text" placeholder="http://192.168.1.2:1984" />
+          <label><span>界面主题</span></label>
+          <div class="row">
+            <button id="btnThemeDark" class="btn sm" onclick="applyTheme('dark', true)">🌙 黑夜模式</button>
+            <button id="btnThemeLight" class="btn sm" onclick="applyTheme('light', true)">☀️ 白天模式</button>
+          </div>
         </div>
-        <div class="field">
-          <label><span>NAS go2rtc RTSP 端口</span></label>
-          <input id="inpExtRtsp" type="number" value="8554" />
+
+        <div class="field" style="margin-top:14px;">
+          <label><span>电视推送文字横幅背景色</span><span id="bannerColorCode">#E6B91C1C</span></label>
+          <div id="bannerPreview" class="banner-preview">
+            <div style="display:flex; justify-content:space-between; font-weight:700; font-size:14px;">
+              <span>小米看家助手 · 效果预览</span><span style="font-size:12px; opacity:0.85;">20:30:00</span>
+            </div>
+            <div style="font-size:13px; margin-top:4px; opacity:0.94;">客厅摄像头检测到画面变动，点击下方保存生效</div>
+          </div>
+          <div id="colorPresets" class="color-presets"></div>
+          <div class="row" style="margin-bottom:10px;">
+            <div style="flex:0 0 88px;">
+              <input id="inpBannerColor" type="color" value="#b91c1c" style="width:100%; height:36px; border:1px solid var(--border); border-radius:8px; background:var(--input-bg); padding:2px;" oninput="onBannerColorChanged()" />
+            </div>
+            <div class="stepper-row" style="margin-top:0; flex:1;">
+              <span class="muted" style="white-space:nowrap;">不透明度 <b id="bannerAlphaVal">90%</b></span>
+              <input id="rngBannerAlpha" class="safe-range" type="range" min="45" max="100" value="90" oninput="onBannerColorChanged()" />
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn primary sm" onclick="saveAppearance()">保存横幅颜色</button>
+            <button class="btn sm" onclick="sendTestAlert()">测试文字效果</button>
+            <button class="btn sm" onclick="testSound()">测试铃声</button>
+          </div>
         </div>
       </div>
+    </details>
 
-      <div id="builtinBox" style="display:none;">
+    <!-- 2. 画面变动监控（ROI）与隐身守望 -->
+    <details class="group">
+      <summary>画面变动监控（ROI）与隐身守望</summary>
+      <div class="group-body">
+        <div class="row" style="margin-bottom:10px;">
+          <button class="btn primary sm" onclick="reloadSnapshot()">截取当前电视画面</button>
+          <span id="motionLive" class="muted" style="text-align:right;">最近变动率 0%</span>
+        </div>
+        <div id="roiWrap" class="roi-wrap">
+          <img id="roiImg" alt="点击“截取当前电视画面”获取底图" />
+          <div id="roiBox" class="roi-box"></div>
+        </div>
+        <div class="muted" id="roiCoordHint" style="margin-bottom:10px;">在画面上拖动框选警戒区域</div>
+
         <div class="switch-row">
-          <span>关闭悬浮窗时自动停止内置 go2rtc 省内存</span>
-          <input id="chkAutoStop" type="checkbox" />
+          <span>开启区域变动文字报警</span>
+          <input id="chkRoiEnabled" type="checkbox" />
         </div>
-      </div>
+        <div class="switch-row">
+          <span>平时隐藏小窗，有画面变动才自动弹出</span>
+          <input id="chkRoiAutoPopup" type="checkbox" />
+        </div>
+        <div class="switch-row">
+          <span>报警附带柔和叮咚提示音</span>
+          <input id="chkRoiSound" type="checkbox" />
+        </div>
+        <div class="switch-row">
+          <span>动作/声音持续后自动暂停电视（已暂停则跳过）</span>
+          <input id="chkPauseTv" type="checkbox" />
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <div class="field">
+            <label><span>持续几秒后暂停电视</span></label>
+            <input id="inpPauseTvSec" type="number" min="2" max="60" value="5" />
+          </div>
+          <div class="field" style="display:flex; align-items:flex-end;">
+            <button class="btn sm" style="width:100%; height:38px;" onclick="testPauseTv()">测试暂停电视</button>
+          </div>
+        </div>
 
-      <div class="switch-row">
-        <span>电视开机自启后台服务（随时响应手机/HA弹窗）</span>
-        <input id="chkAutoBoot" type="checkbox" />
-      </div>
+        <div class="row" style="margin-top:10px;">
+          <div class="field">
+            <label><span>弹出后显示时长(秒)</span></label>
+            <input id="inpRoiPopupDur" type="number" min="5" max="600" value="20" />
+          </div>
+          <div class="field">
+            <label><span>弹出时摄像头音量</span><span id="roiPopupVolVal">80%</span></label>
+            <div class="stepper-row" style="margin-top:0;">
+              <button class="step-btn" onclick="stepInputRange('rngRoiPopupVol','roiPopupVolVal',-10,'%')">−</button>
+              <input id="rngRoiPopupVol" class="safe-range" type="range" min="0" max="150" value="80" oninput="roiPopupVolVal.textContent=this.value+'%'" />
+              <button class="step-btn" onclick="stepInputRange('rngRoiPopupVol','roiPopupVolVal',10,'%')">+</button>
+            </div>
+          </div>
+        </div>
 
-      <button class="btn primary" style="width:100%; margin-top:10px;" onclick="saveSettings()">保存模式配置并刷新摄像头</button>
-    </div>
-
-    <div id="builtinManageCard" class="card" style="display:none;">
-      <div class="card-title">
-        <span>电视内置 go2rtc 管理</span>
-        <span id="builtinStatusBadge" class="badge">检查中</span>
-      </div>
-      <div class="row" style="margin-bottom:10px;">
-        <button class="btn success sm" onclick="builtinCtrl('start')">启动</button>
-        <button class="btn sm" onclick="builtinCtrl('restart')">重启</button>
-        <button class="btn danger sm" onclick="builtinCtrl('stop')">停止</button>
-      </div>
-      <div class="row" style="margin-bottom:12px;">
-        <a id="lnkGo2RtcAdd" class="btn primary sm" target="_blank" href="#">打开米家登录 / 添加向导</a>
-        <a id="lnkGo2RtcHome" class="btn sm" target="_blank" href="#">打开内置 go2rtc 后台</a>
-      </div>
-      <div class="field">
-        <label><span>内置 go2rtc.yaml 配置</span></label>
-        <textarea id="txtBuiltinYaml"></textarea>
-      </div>
-      <button class="btn primary" style="width:100%; margin-bottom:12px;" onclick="saveBuiltinYaml()">保存 YAML 并重启内置服务</button>
-      <div class="muted" style="margin-bottom:6px;">运行日志（最近 120 行）</div>
-      <div id="builtinLogs" class="log-box">暂无日志</div>
-    </div>
-
-    <div class="card">
-      <div class="card-title"><span>添加自定义 RTSP 摄像头</span></div>
-      <div class="field">
-        <label><span>名称</span></label>
-        <input id="inpCustomName" type="text" placeholder="例如：客厅小米4变焦-标清" />
-      </div>
-      <div class="field">
-        <label><span>RTSP 地址</span></label>
-        <input id="inpCustomUrl" type="text" placeholder="rtsp://192.168.1.2:8554/xiaomi_zoom_sd" />
-      </div>
-      <button class="btn primary" style="width:100%;" onclick="addCustomCamera()">添加摄像头</button>
-      <div id="customCamList" class="cam-list" style="margin-top:12px;"></div>
-    </div>
-  </section>
-
-  <!-- Tab 4: HA 看家助手联动 -->
-  <section id="tab-ha" class="panel">
-    <div class="card">
-      <div class="card-title"><span>收到消息推送时默认行为</span></div>
-      <div class="switch-row">
-        <span>收到 HA / 外部推送时默认自动弹出小窗</span>
-        <input id="chkWhAutoOpen" type="checkbox" />
-      </div>
-      <div class="row" style="margin-top:10px;">
         <div class="field">
-          <label><span>自动弹出显示时长(秒)</span></label>
-          <input id="inpWhDuration" type="number" min="5" max="600" value="20" />
+          <label><span>灵敏度（越高越容易触发）</span><span id="roiSensVal">55</span></label>
+          <div class="stepper-row" style="margin-top:0;">
+            <button class="step-btn" onclick="stepInputRange('rngRoiSens','roiSensVal',-5,'')">−</button>
+            <input id="rngRoiSens" class="safe-range" type="range" min="1" max="100" value="55" oninput="roiSensVal.textContent=this.value" />
+            <button class="step-btn" onclick="stepInputRange('rngRoiSens','roiSensVal',5,'')">+</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label><span>防抖帧数</span></label>
+            <input id="inpRoiFrames" type="number" min="1" max="10" value="2" />
+          </div>
+          <div class="field">
+            <label><span>冷却(秒)</span></label>
+            <input id="inpRoiCooldown" type="number" min="3" max="300" value="15" />
+          </div>
+          <div class="field">
+            <label><span>横幅(秒)</span></label>
+            <input id="inpRoiBanner" type="number" min="2" max="60" value="6" />
+          </div>
         </div>
         <div class="field">
-          <label><span>弹出时摄像头声音</span><span id="whVolVal">80%</span></label>
-          <input id="rngWhVol" type="range" min="0" max="150" value="80" oninput="whVolVal.textContent=this.value+'%'" />
+          <label><span>报警标题</span></label>
+          <input id="inpRoiTitle" type="text" value="画面变动提醒" />
+        </div>
+        <div class="field">
+          <label><span>报警文字内容</span></label>
+          <input id="inpRoiMsg" type="text" value="警戒区域检测到画面变动" />
+        </div>
+        <div class="row" style="margin-bottom:12px;">
+          <button class="btn primary sm" onclick="saveRoi()">保存区域设置</button>
+          <button class="btn success sm" onclick="saveRoiAndStealth()">保存并隐身守望</button>
+        </div>
+
+        <div class="muted" style="margin-bottom:6px;">最近报警记录</div>
+        <div id="alertList"><div class="muted">暂无报警记录</div></div>
+      </div>
+    </details>
+
+    <!-- 3. HA 看家助手与消息推送联动 -->
+    <details class="group">
+      <summary>HA 看家助手与消息推送联动</summary>
+      <div class="group-body">
+        <div class="switch-row">
+          <span>收到 HA / 外部推送默认自动弹出小窗</span>
+          <input id="chkWhAutoOpen" type="checkbox" />
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <div class="field">
+            <label><span>自动弹出时长(秒)</span></label>
+            <input id="inpWhDuration" type="number" min="5" max="600" value="20" />
+          </div>
+          <div class="field">
+            <label><span>弹出时摄像头音量</span><span id="whVolVal">80%</span></label>
+            <div class="stepper-row" style="margin-top:0;">
+              <button class="step-btn" onclick="stepInputRange('rngWhVol','whVolVal',-10,'%')">−</button>
+              <input id="rngWhVol" class="safe-range" type="range" min="0" max="150" value="80" oninput="whVolVal.textContent=this.value+'%'" />
+              <button class="step-btn" onclick="stepInputRange('rngWhVol','whVolVal',10,'%')">+</button>
+            </div>
+          </div>
+        </div>
+        <div class="row" style="margin-bottom:12px;">
+          <button class="btn primary sm" onclick="saveWebhookSettings()">保存推送弹窗设置</button>
+          <button class="btn sm" onclick="sendTestWebhookPopup()">模拟 HA 弹窗出声</button>
+        </div>
+        <div class="field">
+          <label><span>本机 Webhook 地址（POST JSON）</span></label>
+          <input id="inpWebhookUrl" type="text" readonly />
+        </div>
+        <div class="log-box" id="haExampleBox"></div>
+      </div>
+    </details>
+
+    <!-- 4. 解码与播放兼容设置 -->
+    <details class="group">
+      <summary>解码、渲染与系统设置</summary>
+      <div class="group-body">
+        <div class="switch-row">
+          <span>启用硬件解码（看电影时若小窗暂停请关闭）</span>
+          <input id="chkHwDecode" type="checkbox" onchange="saveOverlay({hardwareDecode:this.checked})" />
+        </div>
+        <div class="switch-row">
+          <span>兼容渲染模式（SurfaceView，画面异常时开启）</span>
+          <input id="chkSurfaceView" type="checkbox" onchange="saveOverlay({useSurfaceView:this.checked})" />
+        </div>
+        <div class="switch-row">
+          <span>电视开机自启后台服务</span>
+          <input id="chkAutoBoot" type="checkbox" onchange="saveSettings()" />
+        </div>
+        <div class="field" style="margin-top:10px;">
+          <label><span>网络缓冲延迟</span><span id="cacheVal">350 ms</span></label>
+          <div class="stepper-row" style="margin-top:0;">
+            <button class="step-btn" onclick="stepCache(-50)">−</button>
+            <input id="rngCache" class="safe-range" type="range" min="150" max="1500" step="50" value="350"
+              oninput="cacheVal.textContent=this.value+' ms'"
+              onchange="saveOverlay({networkCachingMs:+this.value})" />
+            <button class="step-btn" onclick="stepCache(50)">+</button>
+          </div>
+        </div>
+        <div id="debugInfoText" class="muted" style="margin-top:10px;">诊断：等待状态</div>
+      </div>
+    </details>
+
+    <!-- 5. 数据源与设备管理 -->
+    <details class="group">
+      <summary>数据源与自定义摄像头</summary>
+      <div class="group-body">
+        <div class="field">
+          <label><span>go2rtc 运行模式</span></label>
+          <select id="selMode" onchange="toggleModePanels()">
+            <option value="external">模式 A：外部 NAS / 局域网 go2rtc（推荐）</option>
+            <option value="builtin">模式 B：电视内置 go2rtc（免 NAS 独立运行）</option>
+          </select>
+        </div>
+
+        <div id="externalBox">
+          <div class="field">
+            <label><span>NAS go2rtc HTTP 地址</span></label>
+            <input id="inpExtUrl" type="text" placeholder="http://192.168.1.2:1984" />
+          </div>
+          <div class="field">
+            <label><span>NAS go2rtc RTSP 端口</span></label>
+            <input id="inpExtRtsp" type="number" value="8554" />
+          </div>
+        </div>
+
+        <div id="builtinBox" style="display:none;">
+          <div class="switch-row">
+            <span>关闭悬浮窗时自动停止内置 go2rtc 省内存</span>
+            <input id="chkAutoStop" type="checkbox" />
+          </div>
+        </div>
+
+        <button class="btn primary sm" style="width:100%; margin:10px 0 14px;" onclick="saveSettings()">保存模式配置并刷新摄像头</button>
+
+        <div id="builtinManageCard" style="display:none; border-top:1px solid var(--border); padding-top:12px; margin-bottom:14px;">
+          <div class="card-title">
+            <span>电视内置 go2rtc 管理</span>
+            <span id="builtinStatusBadge" class="badge">检查中</span>
+          </div>
+          <div class="row" style="margin-bottom:8px;">
+            <button class="btn success sm" onclick="builtinCtrl('start')">启动</button>
+            <button class="btn sm" onclick="builtinCtrl('restart')">重启</button>
+            <button class="btn danger sm" onclick="builtinCtrl('stop')">停止</button>
+          </div>
+          <div class="row" style="margin-bottom:10px;">
+            <a id="lnkGo2RtcAdd" class="btn primary sm" target="_blank" href="#">米家登录 / 添加向导</a>
+            <a id="lnkGo2RtcHome" class="btn sm" target="_blank" href="#">内置 go2rtc 后台</a>
+          </div>
+          <div class="field">
+            <label><span>内置 go2rtc.yaml</span></label>
+            <textarea id="txtBuiltinYaml"></textarea>
+          </div>
+          <button class="btn primary sm" style="width:100%; margin-bottom:10px;" onclick="saveBuiltinYaml()">保存 YAML 并重启</button>
+          <div class="muted" style="margin-bottom:4px;">运行日志</div>
+          <div id="builtinLogs" class="log-box">暂无日志</div>
+        </div>
+
+        <div style="border-top:1px solid var(--border); padding-top:12px;">
+          <div class="card-title"><span>自定义 RTSP 摄像头</span></div>
+          <div class="field">
+            <label><span>名称</span></label>
+            <input id="inpCustomName" type="text" placeholder="例如：客厅小米4变焦-标清" />
+          </div>
+          <div class="field">
+            <label><span>RTSP 地址</span></label>
+            <input id="inpCustomUrl" type="text" placeholder="rtsp://192.168.1.2:8554/xiaomi_zoom_sd" />
+          </div>
+          <button class="btn primary sm" style="width:100%;" onclick="addCustomCamera()">添加自定义摄像头</button>
+          <div id="customCamList" class="cam-list" style="margin-top:10px;"></div>
         </div>
       </div>
-      <div class="muted" style="margin-bottom:10px;">平时不显示悬浮窗，收到推送后自动出画面+出声音，倒计时结束自动收起并静音；连续收到推送自动续期。</div>
-      <button class="btn primary" style="width:100%;" onclick="saveWebhookSettings()">保存推送自动弹窗配置</button>
-    </div>
-
-    <div class="card">
-      <div class="card-title"><span>Home Assistant / 小米看家助手联动接口</span></div>
-      <div class="muted" style="margin-bottom:8px;">
-        在 Home Assistant 中通过小米官方集成 <code>ha_xiaomi_home</code> 监听小米摄像机 4 变焦版的人形、移动、哭声等事件，触发下方 Webhook 即可在电视弹出文字横幅 + 提示音 + 自动小窗出声。
-      </div>
-      <div class="field">
-        <label><span>本机 Webhook 地址（POST JSON）</span></label>
-        <input id="inpWebhookUrl" type="text" readonly />
-      </div>
-      <div class="log-box" id="haExampleBox"></div>
-      <button class="btn primary" style="width:100%; margin-top:10px;" onclick="sendTestWebhookPopup()">模拟 HA 触发“人形报警 + 自动弹小窗出声 10 秒”</button>
-    </div>
+    </details>
   </section>
 </main>
 
 <nav class="tabs">
-  <button class="active" onclick="switchTab('overlay', this)">浮窗控制</button>
-  <button onclick="switchTab('alert', this)">区域报警</button>
-  <button onclick="switchTab('source', this)">数据源</button>
-  <button onclick="switchTab('ha', this)">HA联动</button>
+  <button class="active" onclick="switchTab('home', this)">主页控制</button>
+  <button onclick="switchTab('settings', this)">设置</button>
 </nav>
 
 <script>
 let state = null;
 let roiDraft = { x: 0.2, y: 0.2, w: 0.6, h: 0.6 };
+let settingsHydrated = false;
+let currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+
+const BANNER_PRESETS = [
+  { name: '警戒红', hex: '#B91C1C' },
+  { name: '深海蓝', hex: '#1D4ED8' },
+  { name: '琥珀橙', hex: '#D97706' },
+  { name: '森林绿', hex: '#15803D' },
+  { name: '紫罗兰', hex: '#6D28D9' },
+  { name: '极夜黑', hex: '#0F172A' },
+  { name: '石墨灰', hex: '#334155' },
+  { name: '纯净白', hex: '#F8FAFC' }
+];
 
 function toast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.style.display = 'block';
   clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => el.style.display = 'none', 2600);
+  window._toastTimer = setTimeout(() => el.style.display = 'none', 2400);
 }
 
 async function apiGet(url) {
@@ -465,36 +712,124 @@ function switchTab(name, btn) {
   document.getElementById('tab-' + name).classList.add('active');
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-  if (name === 'source' && state && state.config.sourceMode === 'builtin') {
-    loadBuiltinInfo();
-  }
-  if (name === 'alert') {
+  if (name === 'settings') {
     renderRoiBox();
+    if (state && state.config.sourceMode === 'builtin') loadBuiltinInfo();
   }
 }
 
-async function loadStatus() {
+function applyTheme(theme, persist = false) {
+  currentTheme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', currentTheme);
+  try { localStorage.setItem('tvcam_theme', currentTheme); } catch (e) {}
+  document.getElementById('btnThemeToggle').textContent = currentTheme === 'dark' ? '☀️ 白天' : '🌙 黑夜';
+  document.getElementById('btnThemeDark').className = 'btn sm' + (currentTheme === 'dark' ? ' pill-active' : '');
+  document.getElementById('btnThemeLight').className = 'btn sm' + (currentTheme === 'light' ? ' pill-active' : '');
+  if (persist) {
+    apiPost('/api/appearance', { uiTheme: currentTheme }).then(() => toast(currentTheme === 'dark' ? '已切换黑夜主题' : '已切换白天主题'));
+  }
+}
+
+function quickToggleTheme() {
+  applyTheme(currentTheme === 'dark' ? 'light' : 'dark', true);
+}
+
+function initColorPresets() {
+  const wrap = document.getElementById('colorPresets');
+  wrap.innerHTML = '';
+  BANNER_PRESETS.forEach(p => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'swatch';
+    btn.title = p.name;
+    btn.style.background = p.hex;
+    btn.dataset.hex = p.hex.toUpperCase();
+    btn.onclick = () => {
+      document.getElementById('inpBannerColor').value = p.hex.toLowerCase();
+      onBannerColorChanged();
+    };
+    wrap.appendChild(btn);
+  });
+}
+
+function parseArgbHex(argb) {
+  const clean = (argb || '#E6B91C1C').trim().toUpperCase();
+  if (/^#[0-9A-F]{8}$/.test(clean)) {
+    const alpha = Math.round((parseInt(clean.slice(1, 3), 16) / 255) * 100);
+    return { rgb: '#' + clean.slice(3), alpha: Math.min(100, Math.max(45, alpha)) };
+  }
+  if (/^#[0-9A-F]{6}$/.test(clean)) {
+    return { rgb: clean, alpha: 95 };
+  }
+  return { rgb: '#B91C1C', alpha: 90 };
+}
+
+function buildArgbHex(rgbHex, alphaPct) {
+  const a = Math.round((Math.min(100, Math.max(45, alphaPct)) / 100) * 255);
+  const aHex = a.toString(16).padStart(2, '0').toUpperCase();
+  const rgb = rgbHex.replace('#', '').toUpperCase();
+  return '#' + aHex + rgb;
+}
+
+function onBannerColorChanged() {
+  const rgb = document.getElementById('inpBannerColor').value.toUpperCase();
+  const alpha = +document.getElementById('rngBannerAlpha').value;
+  document.getElementById('bannerAlphaVal').textContent = alpha + '%';
+  const argb = buildArgbHex(rgb, alpha);
+  document.getElementById('bannerColorCode').textContent = argb;
+
+  // 高亮对应预设
+  document.querySelectorAll('#colorPresets .swatch').forEach(el => {
+    el.classList.toggle('active', el.dataset.hex === rgb);
+  });
+
+  // 实时横幅预览（与电视端一致的明暗自适应文字对比色）
+  const r = parseInt(rgb.slice(1, 3), 16);
+  const g = parseInt(rgb.slice(3, 5), 16);
+  const b = parseInt(rgb.slice(5, 7), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const preview = document.getElementById('bannerPreview');
+  preview.style.background = `rgba(${r}, ${g}, ${b}, ${(alpha / 100).toFixed(2)})`;
+  preview.style.color = lum > 0.65 ? '#0F172A' : '#FFFFFF';
+  preview.style.borderColor = lum > 0.65 ? 'rgba(15,23,42,0.35)' : 'rgba(255,255,255,0.45)';
+}
+
+async function saveAppearance() {
+  const rgb = document.getElementById('inpBannerColor').value;
+  const alpha = +document.getElementById('rngBannerAlpha').value;
+  const argb = buildArgbHex(rgb, alpha);
+  const res = await apiPost('/api/appearance', { uiTheme: currentTheme, alertBannerBgColor: argb });
+  toast(res.ok ? '推送横幅背景色已保存' : (res.error || '保存失败'));
+  loadStatus(true);
+}
+
+async function loadStatus(forceHydrateSettings = false) {
   try {
     const data = await apiGet('/api/status');
     state = data;
-    renderAll();
+    renderLive(forceHydrateSettings);
   } catch (e) {
     document.getElementById('statusBadge').textContent = '断开连接';
     document.getElementById('statusBadge').className = 'badge err';
   }
 }
 
-function renderAll() {
+function renderLive(forceHydrateSettings = false) {
   if (!state) return;
   const cfg = state.config;
   const ov = cfg.overlay;
 
+  if (!settingsHydrated && cfg.uiTheme) {
+    applyTheme(cfg.uiTheme, false);
+  }
+
+  // 顶部状态
   const badge = document.getElementById('statusBadge');
   if (state.stealthHidden) {
-    badge.textContent = '静默守望中（已隐身）';
+    badge.textContent = '隐身守望中';
     badge.className = 'badge warn';
   } else if (state.overlayShowing) {
-    badge.textContent = '播放中 · ' + state.playerState;
+    badge.textContent = '播放中';
     badge.className = 'badge ok';
   } else {
     badge.textContent = '已连接电视';
@@ -503,71 +838,43 @@ function renderAll() {
 
   document.getElementById('permWarn').style.display = state.hasOverlayPermission ? 'none' : 'block';
   document.getElementById('playerStateText').textContent = state.stealthHidden
-    ? '隐身守望中（有画面变动自动弹出）'
+    ? '隐身守望中（有变动自动弹出）'
     : (state.playerState || '未开启');
   document.getElementById('debugInfoText').textContent = '诊断：' + (state.debugInfo || '-');
+  document.getElementById('motionLive').textContent = '最近变动率 ' + ((state.lastMotionRatio || 0) * 100).toFixed(1) + '%';
+
   const btnToggle = document.getElementById('btnToggle');
   btnToggle.textContent = state.overlayShowing ? '关闭浮窗' : '开启浮窗';
   btnToggle.className = 'btn ' + (state.overlayShowing ? 'danger' : 'primary');
 
-  // 摄像头列表
-  const camList = document.getElementById('camList');
-  camList.innerHTML = '';
-  const cams = state.cameras || [];
-  document.getElementById('camCount').textContent = cams.length + ' 个';
-  if (cams.length === 0) {
-    camList.innerHTML = '<div class="muted">暂无摄像头，请先在「数据源」中配置 NAS go2rtc 或自定义 RTSP。</div>';
-  } else {
-    cams.forEach(c => {
-      const isCur = state.currentCamera && state.currentCamera.id === c.id && state.overlayShowing;
-      const div = document.createElement('div');
-      div.className = 'cam-item' + (isCur ? ' active' : '');
-      div.innerHTML = `<div><div style="font-weight:600;">${escapeHtml(c.name)}</div><div class="muted">${escapeHtml(c.rtspUrl)}</div></div><span class="badge ${isCur ? 'ok' : ''}">${isCur ? '当前' : '播放'}</span>`;
-      div.onclick = () => openCamera(c.id);
-      camList.appendChild(div);
-    });
-  }
-
-  // 滑块与开关
+  // 主页高频控件同步
   document.getElementById('rngSize').value = ov.sizePercent;
   document.getElementById('sizeVal').textContent = ov.sizePercent + '%';
   document.getElementById('chkAudioOn').checked = ov.volume > 0;
   document.getElementById('rngVol').value = ov.volume;
   document.getElementById('volVal').textContent = ov.volume + '%';
-  document.getElementById('rngCache').value = ov.networkCachingMs;
-  document.getElementById('cacheVal').textContent = ov.networkCachingMs + ' ms';
   document.getElementById('chkBottomBar').checked = !!ov.showBottomBar;
-  document.getElementById('chkHwDecode').checked = !!ov.hardwareDecode;
-  document.getElementById('chkSurfaceView').checked = !!ov.useSurfaceView;
   renderStage();
 
-  // ROI 配置
-  const roi = cfg.roi;
-  roiDraft = { x: roi.x, y: roi.y, w: roi.w, h: roi.h };
-  document.getElementById('chkRoiEnabled').checked = !!roi.enabled;
-  document.getElementById('chkRoiAutoPopup').checked = !!roi.autoPopupOnMotion;
-  document.getElementById('chkRoiSound').checked = !!roi.soundEnabled;
-  document.getElementById('inpRoiPopupDur').value = roi.popupDurationSec || 20;
-  document.getElementById('rngRoiPopupVol').value = roi.popupVolume != null ? roi.popupVolume : 80;
-  document.getElementById('roiPopupVolVal').textContent = (roi.popupVolume != null ? roi.popupVolume : 80) + '%';
-  document.getElementById('rngRoiSens').value = roi.sensitivity;
-  document.getElementById('roiSensVal').textContent = roi.sensitivity;
-  document.getElementById('inpRoiFrames').value = roi.consecutiveFrames;
-  document.getElementById('inpRoiCooldown').value = roi.cooldownSec;
-  document.getElementById('inpRoiBanner').value = roi.bannerSec;
-  document.getElementById('inpRoiTitle').value = roi.alertTitle;
-  document.getElementById('inpRoiMsg').value = roi.alertMessage;
-  document.getElementById('motionLive').textContent = '最近变动率 ' + ((state.lastMotionRatio || 0) * 100).toFixed(1) + '%';
-  renderRoiBox();
+  // 主页底部摄像头/码流列表
+  const camList = document.getElementById('camList');
+  camList.innerHTML = '';
+  const cams = state.cameras || [];
+  document.getElementById('camCount').textContent = cams.length + ' 个';
+  if (cams.length === 0) {
+    camList.innerHTML = '<div class="muted">暂无摄像头，请到「设置 → 数据源与自定义摄像头」配置 NAS go2rtc 或 RTSP。</div>';
+  } else {
+    cams.forEach(c => {
+      const isCur = state.currentCamera && state.currentCamera.id === c.id && state.overlayShowing;
+      const div = document.createElement('div');
+      div.className = 'cam-item' + (isCur ? ' active' : '');
+      div.innerHTML = `<div style="min-width:0;"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.name)}</div><div class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.rtspUrl)}</div></div><span class="badge ${isCur ? 'ok' : ''}">${isCur ? '当前' : '切换'}</span>`;
+      div.onclick = () => openCamera(c.id);
+      camList.appendChild(div);
+    });
+  }
 
-  // Webhook 默认自动弹窗配置
-  document.getElementById('chkWhAutoOpen').checked = cfg.webhookAutoOpen !== false;
-  document.getElementById('inpWhDuration').value = cfg.webhookDurationSec || 20;
-  const whVol = cfg.webhookVolume != null ? cfg.webhookVolume : 80;
-  document.getElementById('rngWhVol').value = whVol;
-  document.getElementById('whVolVal').textContent = whVol + '%';
-
-  // 报警记录
+  // 报警历史随时刷新
   const alertList = document.getElementById('alertList');
   const alerts = state.alerts || [];
   if (alerts.length === 0) {
@@ -576,36 +883,64 @@ function renderAll() {
     alertList.innerHTML = alerts.map(a => {
       const t = new Date(a.timestamp).toLocaleTimeString();
       const tag = a.source === 'roi' ? '区域监测' : 'HA/Webhook';
-      return `<div class="alert-item"><div style="display:flex;justify-content:space-between;"><b>${escapeHtml(a.title)}</b><span class="muted">${tag} · ${t}</span></div><div class="muted" style="color:#e2e8f0;margin-top:3px;">${escapeHtml(a.message)}</div></div>`;
+      return `<div class="alert-item"><div style="display:flex;justify-content:space-between;"><b>${escapeHtml(a.title)}</b><span class="muted">${tag} · ${t}</span></div><div class="muted" style="color:var(--text);margin-top:3px;">${escapeHtml(a.message)}</div></div>`;
     }).join('');
   }
 
-  // 数据源表单
-  document.getElementById('selMode').value = cfg.sourceMode;
-  document.getElementById('inpExtUrl').value = cfg.externalGo2RtcUrl;
-  document.getElementById('inpExtRtsp').value = cfg.externalRtspPort;
-  document.getElementById('chkAutoStop').checked = !!cfg.builtinAutoStopOnClose;
-  document.getElementById('chkAutoBoot').checked = !!cfg.autoStartOnBoot;
-  toggleModePanels();
+  // 设置页表单：仅首次加载或保存后刷新，避免定时轮询覆盖用户正在修改的设置
+  if (!settingsHydrated || forceHydrateSettings) {
+    settingsHydrated = true;
 
-  // 自定义 RTSP 列表
-  const customList = document.getElementById('customCamList');
-  customList.innerHTML = '';
-  (cfg.customCameras || []).forEach(c => {
-    const row = document.createElement('div');
-    row.className = 'cam-item';
-    row.innerHTML = `<div><div>${escapeHtml(c.name)}</div><div class="muted">${escapeHtml(c.rtspUrl)}</div></div><button class="btn danger sm" onclick="deleteCustom('${c.id}')">删除</button>`;
-    customList.appendChild(row);
-  });
+    const parsedBg = parseArgbHex(cfg.alertBannerBgColor);
+    document.getElementById('inpBannerColor').value = parsedBg.rgb.toLowerCase();
+    document.getElementById('rngBannerAlpha').value = parsedBg.alpha;
+    onBannerColorChanged();
 
-  // HA 联动示例
-  const webhookUrl = state.webUrl + '/api/alert';
-  document.getElementById('inpWebhookUrl').value = webhookUrl;
-  document.getElementById('haExampleBox').textContent =
-`# 1) 测试命令（终端可执行，自动弹小窗+出声音）
+    const roi = cfg.roi;
+    roiDraft = { x: roi.x, y: roi.y, w: roi.w, h: roi.h };
+    document.getElementById('chkRoiEnabled').checked = !!roi.enabled;
+    document.getElementById('chkRoiAutoPopup').checked = !!roi.autoPopupOnMotion;
+    document.getElementById('chkRoiSound').checked = !!roi.soundEnabled;
+    document.getElementById('chkPauseTv').checked = !!roi.pauseTvOnSustainedMotion;
+    document.getElementById('inpPauseTvSec').value = roi.pauseTvDurationSec || 5;
+    document.getElementById('inpRoiPopupDur').value = roi.popupDurationSec || 20;
+    const roiVol = roi.popupVolume != null ? roi.popupVolume : 80;
+    document.getElementById('rngRoiPopupVol').value = roiVol;
+    document.getElementById('roiPopupVolVal').textContent = roiVol + '%';
+    document.getElementById('rngRoiSens').value = roi.sensitivity;
+    document.getElementById('roiSensVal').textContent = roi.sensitivity;
+    document.getElementById('inpRoiFrames').value = roi.consecutiveFrames;
+    document.getElementById('inpRoiCooldown').value = roi.cooldownSec;
+    document.getElementById('inpRoiBanner').value = roi.bannerSec;
+    document.getElementById('inpRoiTitle').value = roi.alertTitle;
+    document.getElementById('inpRoiMsg').value = roi.alertMessage;
+    renderRoiBox();
+
+    document.getElementById('chkWhAutoOpen').checked = cfg.webhookAutoOpen !== false;
+    document.getElementById('inpWhDuration').value = cfg.webhookDurationSec || 20;
+    const whVol = cfg.webhookVolume != null ? cfg.webhookVolume : 80;
+    document.getElementById('rngWhVol').value = whVol;
+    document.getElementById('whVolVal').textContent = whVol + '%';
+
+    document.getElementById('chkHwDecode').checked = !!ov.hardwareDecode;
+    document.getElementById('chkSurfaceView').checked = !!ov.useSurfaceView;
+    document.getElementById('rngCache').value = ov.networkCachingMs;
+    document.getElementById('cacheVal').textContent = ov.networkCachingMs + ' ms';
+
+    document.getElementById('selMode').value = cfg.sourceMode;
+    document.getElementById('inpExtUrl').value = cfg.externalGo2RtcUrl;
+    document.getElementById('inpExtRtsp').value = cfg.externalRtspPort;
+    document.getElementById('chkAutoStop').checked = !!cfg.builtinAutoStopOnClose;
+    document.getElementById('chkAutoBoot').checked = !!cfg.autoStartOnBoot;
+    toggleModePanels();
+
+    const webhookUrl = state.webUrl + '/api/alert';
+    document.getElementById('inpWebhookUrl').value = webhookUrl;
+    document.getElementById('haExampleBox').textContent =
+`# 1) 测试命令（可指定 bgColor 临时换横幅色）
 curl -X POST "${webhookUrl}" \\
   -H "Content-Type: application/json; charset=utf-8" \\
-  -d '{"title":"小米看家助手","message":"客厅检测到人形","stream":"xiaomi_zoom_sd","autoOpenOverlay":true,"durationSec":20,"volume":80,"sound":true}'
+  -d '{"title":"小米看家助手","message":"客厅检测到人形","stream":"xiaomi_zoom_sd","autoOpenOverlay":true,"durationSec":20,"volume":80,"bgColor":"${cfg.alertBannerBgColor}","sound":true}'
 
 # 2) Home Assistant configuration.yaml
 rest_command:
@@ -615,6 +950,17 @@ rest_command:
     content_type: "application/json; charset=utf-8"
     payload: >
       {"title":"{{ title }}","message":"{{ message }}","stream":"{{ stream | default('') }}","autoOpenOverlay":{{ auto_open | default(true) | tojson }},"durationSec":{{ duration | default(20) }},"volume":{{ volume | default(80) }},"sound":true}`;
+  }
+
+  // 自定义 RTSP 列表
+  const customList = document.getElementById('customCamList');
+  customList.innerHTML = '';
+  (cfg.customCameras || []).forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'cam-item';
+    row.innerHTML = `<div style="min-width:0;"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.name)}</div><div class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.rtspUrl)}</div></div><button class="btn danger sm" onclick="deleteCustom('${c.id}')">删除</button>`;
+    customList.appendChild(row);
+  });
 }
 
 function renderStage() {
@@ -649,6 +995,7 @@ function setupStageDrag() {
   };
 
   pip.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
     dragging = true;
     pip.setPointerCapture(e.pointerId);
     moveTo(e.clientX, e.clientY);
@@ -708,6 +1055,31 @@ function renderRoiBox() {
     `当前区域：X=${Math.round(roiDraft.x*100)}% Y=${Math.round(roiDraft.y*100)}% 宽=${Math.round(roiDraft.w*100)}% 高=${Math.round(roiDraft.h*100)}%`;
 }
 
+function stepInputRange(rangeId, labelId, delta, suffix) {
+  const el = document.getElementById(rangeId);
+  const next = Math.min(+el.max, Math.max(+el.min, +el.value + delta));
+  el.value = next;
+  document.getElementById(labelId).textContent = next + suffix;
+}
+
+function stepSize(delta) {
+  const el = document.getElementById('rngSize');
+  setSize(Math.min(100, Math.max(15, +el.value + delta)));
+}
+
+function stepVol(delta) {
+  const el = document.getElementById('rngVol');
+  setVol(Math.min(150, Math.max(0, +el.value + delta)));
+}
+
+function stepCache(delta) {
+  const el = document.getElementById('rngCache');
+  const next = Math.min(1500, Math.max(150, +el.value + delta));
+  el.value = next;
+  document.getElementById('cacheVal').textContent = next + ' ms';
+  saveOverlay({ networkCachingMs: next });
+}
+
 async function toggleOverlay() {
   if (!state) return;
   if (state.overlayShowing) {
@@ -717,25 +1089,24 @@ async function toggleOverlay() {
     const res = await apiPost('/api/overlay/open', {});
     toast(res.ok ? '已开启悬浮窗' : (res.error || '开启失败'));
   }
-  loadStatus();
-}
-
-async function openCamera(cameraId) {
-  const res = await apiPost('/api/overlay/open', { cameraId });
-  toast(res.ok ? '已切换摄像头' : (res.error || '切换失败'));
-  loadStatus();
+  loadStatus(false);
 }
 
 async function startStealth() {
   const res = await apiPost('/api/overlay/stealth', {});
   toast(res.ok ? '已进入隐身守望（有变动自动弹出）' : (res.error || '启动失败'));
-  loadStatus();
+  loadStatus(false);
+}
+
+async function openCamera(cameraId) {
+  const res = await apiPost('/api/overlay/open', { cameraId });
+  toast(res.ok ? '已切换摄像头' : (res.error || '切换失败'));
+  loadStatus(false);
 }
 
 async function toggleAudioSwitch(on) {
   const curVol = +document.getElementById('rngVol').value || 0;
-  const target = on ? (curVol > 0 ? curVol : 80) : 0;
-  await setVol(target);
+  await setVol(on ? (curVol > 0 ? curVol : 80) : 0);
 }
 
 async function setVol(vol) {
@@ -769,12 +1140,12 @@ async function refreshStreams() {
   toast('正在刷新...');
   const res = await apiPost('/api/cameras/refresh');
   toast(res.lastSyncError ? ('提示: ' + res.lastSyncError) : '摄像头列表已刷新');
-  loadStatus();
+  loadStatus(false);
 }
 
 function reloadSnapshot() {
   const img = document.getElementById('roiImg');
-  img.onerror = () => toast('抓帧失败：请先开启电视悬浮窗并等待出图');
+  img.onerror = () => toast('抓帧失败：请先开启电视小窗或隐身守望');
   img.onload = () => toast('已获取最新电视画面，可直接拖动框选区域');
   img.src = '/api/snapshot.jpg?t=' + Date.now();
 }
@@ -785,6 +1156,8 @@ function collectRoiPayload(forceStealth = false) {
     autoPopupOnMotion: forceStealth ? true : document.getElementById('chkRoiAutoPopup').checked,
     popupDurationSec: +document.getElementById('inpRoiPopupDur').value || 20,
     popupVolume: +document.getElementById('rngRoiPopupVol').value,
+    pauseTvOnSustainedMotion: document.getElementById('chkPauseTv').checked,
+    pauseTvDurationSec: +document.getElementById('inpPauseTvSec').value || 5,
     soundEnabled: document.getElementById('chkRoiSound').checked,
     x: roiDraft.x, y: roiDraft.y, w: roiDraft.w, h: roiDraft.h,
     sensitivity: +document.getElementById('rngRoiSens').value,
@@ -799,14 +1172,14 @@ function collectRoiPayload(forceStealth = false) {
 async function saveRoi() {
   const res = await apiPost('/api/roi', collectRoiPayload(false));
   toast(res.ok ? '区域报警设置已保存' : (res.error || '保存失败'));
-  loadStatus();
+  loadStatus(true);
 }
 
 async function saveRoiAndStealth() {
   await apiPost('/api/roi', collectRoiPayload(true));
   const res = await apiPost('/api/overlay/stealth', {});
-  toast(res.ok ? '已保存并启动隐身守望（有画面变动自动弹出）' : (res.error || '启动失败'));
-  loadStatus();
+  toast(res.ok ? '已保存并启动隐身守望' : (res.error || '启动失败'));
+  loadStatus(true);
 }
 
 async function saveWebhookSettings() {
@@ -817,24 +1190,34 @@ async function saveWebhookSettings() {
   };
   const res = await apiPost('/api/webhook/settings', payload);
   toast(res.ok ? '推送自动弹窗设置已保存' : (res.error || '保存失败'));
-  loadStatus();
+  loadStatus(true);
 }
 
 async function testSound() {
   const res = await apiPost('/api/sound/test');
-  toast(res.ok ? '已播放一段电视测试铃声（走媒体音量）' : (res.error || '播放失败'));
+  toast(res.ok ? '已播放测试铃声（走媒体音量）' : (res.error || '播放失败'));
+}
+
+async function testPauseTv() {
+  const res = await apiPost('/api/tv/pause');
+  toast(res.reason || (res.ok ? '已发送暂停指令' : '操作失败'));
 }
 
 async function sendTestAlert() {
+  const argb = buildArgbHex(
+    document.getElementById('inpBannerColor').value,
+    +document.getElementById('rngBannerAlpha').value
+  );
   await apiPost('/api/alert', {
     title: document.getElementById('inpRoiTitle').value || '画面变动提醒',
-    message: document.getElementById('inpRoiMsg').value || '测试文字与提示音报警',
+    message: document.getElementById('inpRoiMsg').value || '测试文字背景颜色与提示音',
     autoOpenOverlay: false,
     bannerSec: +document.getElementById('inpRoiBanner').value || 6,
+    bgColor: argb,
     sound: document.getElementById('chkRoiSound').checked
   });
-  toast('已向电视发送测试报警');
-  loadStatus();
+  toast('已向电视发送测试横幅');
+  loadStatus(false);
 }
 
 async function sendTestWebhookPopup() {
@@ -851,7 +1234,7 @@ async function sendTestWebhookPopup() {
     sound: true
   });
   toast(res.warning ? ('已弹横幅，小窗提示：' + res.warning) : '已触发模拟报警与自动有声小窗');
-  loadStatus();
+  loadStatus(false);
 }
 
 function toggleModePanels() {
@@ -872,7 +1255,7 @@ async function saveSettings() {
   };
   await apiPost('/api/settings', payload);
   toast('配置已保存，正在刷新列表...');
-  setTimeout(loadStatus, 1200);
+  setTimeout(() => loadStatus(true), 1000);
 }
 
 async function loadBuiltinInfo() {
@@ -897,7 +1280,7 @@ async function builtinCtrl(action) {
   const res = await apiPost('/api/builtin/control', { action });
   toast(res.ok ? ('操作成功: ' + action) : (res.error || '操作失败'));
   loadBuiltinInfo();
-  loadStatus();
+  loadStatus(false);
 }
 
 async function saveBuiltinYaml() {
@@ -905,7 +1288,7 @@ async function saveBuiltinYaml() {
   const res = await apiPost('/api/builtin/config', { yaml, restart: true });
   toast(res.ok ? 'YAML 已保存并重启内置 go2rtc' : (res.error || '保存失败'));
   loadBuiltinInfo();
-  loadStatus();
+  loadStatus(false);
 }
 
 async function addCustomCamera() {
@@ -916,7 +1299,7 @@ async function addCustomCamera() {
     document.getElementById('inpCustomName').value = '';
     document.getElementById('inpCustomUrl').value = '';
     toast('已添加自定义摄像头');
-    loadStatus();
+    loadStatus(false);
   } else {
     toast(res.error || '添加失败');
   }
@@ -925,18 +1308,20 @@ async function addCustomCamera() {
 async function deleteCustom(id) {
   await fetch('/api/cameras/custom?id=' + encodeURIComponent(id), { method: 'DELETE' });
   toast('已删除');
-  loadStatus();
+  loadStatus(false);
 }
 
 function escapeHtml(s) {
   return String(s || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
 }
 
+initColorPresets();
+applyTheme(currentTheme, false);
 setupStageDrag();
 setupRoiDraw();
-loadStatus();
+loadStatus(true);
 setInterval(() => {
-  if (document.visibilityState === 'visible') loadStatus();
+  if (document.visibilityState === 'visible') loadStatus(false);
 }, 8000);
 </script>
 </body>

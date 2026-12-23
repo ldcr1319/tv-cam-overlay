@@ -39,6 +39,7 @@ class LocalWebServer(
                 }
                 path == "/api/overlay/config" && session.method == Method.POST -> handleOverlayConfig(session)
                 path == "/api/settings" && session.method == Method.POST -> handleSettings(session)
+                path == "/api/appearance" && session.method == Method.POST -> handleAppearance(session)
                 path == "/api/webhook/settings" && session.method == Method.POST -> handleWebhookSettings(session)
                 path == "/api/cameras/refresh" && session.method == Method.POST -> handleRefreshCameras()
                 path == "/api/cameras/custom" && session.method == Method.POST -> handleAddCustomCamera(session)
@@ -48,6 +49,10 @@ class LocalWebServer(
                 path == "/api/sound/test" && session.method == Method.POST -> {
                     AlertSoundPlayer.playTestRingtone()
                     okJson(JSONObject().put("played", true))
+                }
+                path == "/api/tv/pause" && session.method == Method.POST -> {
+                    val res = service.pauseTvPlayback()
+                    okJson(JSONObject().put("attempted", res.attempted).put("reason", res.reason))
                 }
                 path == "/api/builtin/info" && session.method == Method.GET -> handleBuiltinInfo()
                 path == "/api/builtin/control" && session.method == Method.POST -> handleBuiltinControl(session)
@@ -132,6 +137,14 @@ class LocalWebServer(
         }
     }
 
+    private fun handleAppearance(session: IHTTPSession): Response {
+        val body = readJsonBody(session)
+        val theme = if (body.has("uiTheme")) body.optString("uiTheme") else null
+        val bgColor = if (body.has("alertBannerBgColor")) body.optString("alertBannerBgColor") else null
+        val updated = service.updateAppearanceSettings(theme, bgColor)
+        return okJson(JSONObject().put("config", updated.toJson()))
+    }
+
     private fun handleWebhookSettings(session: IHTTPSession): Response {
         val body = readJsonBody(session)
         val autoOpen = if (body.has("webhookAutoOpen")) body.optBoolean("webhookAutoOpen") else null
@@ -214,6 +227,8 @@ class LocalWebServer(
                 autoPopupOnMotion = if (body.has("autoPopupOnMotion")) body.optBoolean("autoPopupOnMotion", cur.autoPopupOnMotion) else cur.autoPopupOnMotion,
                 popupDurationSec = if (body.has("popupDurationSec")) body.optInt("popupDurationSec", cur.popupDurationSec) else cur.popupDurationSec,
                 popupVolume = if (body.has("popupVolume")) body.optInt("popupVolume", cur.popupVolume) else cur.popupVolume,
+                pauseTvOnSustainedMotion = if (body.has("pauseTvOnSustainedMotion")) body.optBoolean("pauseTvOnSustainedMotion", cur.pauseTvOnSustainedMotion) else cur.pauseTvOnSustainedMotion,
+                pauseTvDurationSec = if (body.has("pauseTvDurationSec")) body.optInt("pauseTvDurationSec", cur.pauseTvDurationSec) else cur.pauseTvDurationSec,
                 x = if (body.has("x")) body.optDouble("x", cur.x.toDouble()).toFloat() else cur.x,
                 y = if (body.has("y")) body.optDouble("y", cur.y.toDouble()).toFloat() else cur.y,
                 w = if (body.has("w")) body.optDouble("w", cur.w.toDouble()).toFloat() else cur.w,

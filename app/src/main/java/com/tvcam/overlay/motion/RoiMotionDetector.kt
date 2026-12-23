@@ -7,7 +7,8 @@ data class MotionCheckResult(
     val triggered: Boolean,
     val changeRatio: Float,
     val consecutiveHits: Int,
-    val skippedReason: String? = null
+    val skippedReason: String? = null,
+    val isAboveThreshold: Boolean = false
 )
 
 /**
@@ -98,15 +99,16 @@ class RoiMotionDetector {
         }
 
         val changeRatio = changedPixels.toFloat() / totalPixels.toFloat()
+        val isAboveThreshold = changeRatio >= ratioThreshold
 
         // 冷却期内只更新基准帧，不累计连续命中次数，防止冷却刚结束时被单帧噪点误触
         val cooldownMs = norm.cooldownSec * 1000L
         if (lastTriggerMs != 0L && nowMs - lastTriggerMs < cooldownMs) {
             consecutiveHits = 0
-            return MotionCheckResult(false, changeRatio, 0, "cooldown")
+            return MotionCheckResult(false, changeRatio, 0, "cooldown", isAboveThreshold)
         }
 
-        if (changeRatio >= ratioThreshold) {
+        if (isAboveThreshold) {
             consecutiveHits++
         } else {
             consecutiveHits = 0
@@ -115,10 +117,10 @@ class RoiMotionDetector {
         if (consecutiveHits >= norm.consecutiveFrames) {
             lastTriggerMs = nowMs
             consecutiveHits = 0
-            return MotionCheckResult(true, changeRatio, norm.consecutiveFrames)
+            return MotionCheckResult(true, changeRatio, norm.consecutiveFrames, null, true)
         }
 
-        return MotionCheckResult(false, changeRatio, consecutiveHits)
+        return MotionCheckResult(false, changeRatio, consecutiveHits, null, isAboveThreshold)
     }
 
     companion object {

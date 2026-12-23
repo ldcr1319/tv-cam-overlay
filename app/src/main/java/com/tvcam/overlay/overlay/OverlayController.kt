@@ -2,9 +2,11 @@ package com.tvcam.overlay.overlay
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -20,11 +22,13 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import com.tvcam.overlay.R
+import com.tvcam.overlay.model.AppConfig
 import com.tvcam.overlay.model.CameraItem
 import com.tvcam.overlay.model.OverlayConfig
 import com.tvcam.overlay.model.RoiConfig
 import com.tvcam.overlay.motion.AlertSoundPlayer
 import com.tvcam.overlay.motion.RoiMotionDetector
+import com.tvcam.overlay.util.TvPlaybackPauser
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -95,6 +99,8 @@ class OverlayController(
 
     private var currentOverlayConfig: OverlayConfig = OverlayConfig()
     private var currentRoiConfig: RoiConfig = RoiConfig()
+    @Volatile
+    var defaultBannerBgColor: String = AppConfig.DEFAULT_ALERT_BG_COLOR
     private var openedByAutoAlert = false
     private var activeVolumeOverride: Int? = null
     private var forceSoftwareFallback = false
@@ -107,6 +113,9 @@ class OverlayController(
     @Volatile
     private var lastVlcEvent: String = "init"
     private var playbackStartMs: Long = 0L
+    private var sustainedMotionStartMs: Long = 0L
+    private var lastMotionActiveMs: Long = 0L
+    private var lastAutoPauseTvMs: Long = 0L
 
     fun getDebugInfo(): String {
         val render = if (activeUsingSurfaceView) "SurfaceView" else "TextureView"
@@ -247,6 +256,8 @@ class OverlayController(
             tvStatus = null
             playerStateText = "未开启"
             motionDetector.reset()
+            sustainedMotionStartMs = 0L
+            lastMotionActiveMs = 0L
             onStateChange()
         }
     }
@@ -321,7 +332,8 @@ class OverlayController(
         title: String,
         message: String,
         bannerSec: Int = 6,
-        playSound: Boolean = true
+        playSound: Boolean = true,
+        bgColorHex: String? = null
     ) {
         if (playSound) {
             AlertSoundPlayer.playDingDong()
@@ -333,10 +345,41 @@ class OverlayController(
             removeAlertBannerInternal()
 
             val view = LayoutInflater.from(context).inflate(R.layout.overlay_alert_banner, null)
-            view.findViewById<TextView>(R.id.tvAlertTitle).text = title
-            view.findViewById<TextView>(R.id.tvAlertMessage).text = message
+            val tvTitleView = view.findViewById<TextView>(R.id.tvAlertTitle)
+            val tvMessageView = view.findViewById<TextView>(R.id.tvAlertMessage)
+            val tvTimeView = view.findViewById<TextView>(R.id.tvAlertTime)
+            tvTitleView.text = title
+            tvMessageView.text = message
             val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-            view.findViewById<TextView>(R.id.tvAlertTime).text = timeStr
+            tvTimeView.text = timeStr
+
+            // 动态应用自定义背景色，并根据亮度自适应文字对比色
+            val resolvedHex = AppConfig.normalizeHexColor(bgColorHex ?: defaultBannerBgColor)
+            val bgColorInt = try {
+                Color.parseColor(resolvedHex)
+            } catch (_: Exception) {
+                Color.parseColor(AppConfig.DEFAULT_ALERT_BG_COLOR)
+            }
+            val luminance = (0.299 * Color.red(bgColorInt) + 0.587 * Color.green(bgColorInt) + 0.114 * Color.blue(bgColorInt)) / 255.0
+            val isLightBg = luminance > 0.65
+            val density = context.resources.displayMetrics.density
+            val bgDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12f * density
+                setColor(bgColorInt)
+                val strokeColor = if (isLightBg) Color.argb(90, 15, 23, 42) else Color.argb(110, 255, 255, 255)
+                setStroke((1.5f * density).toInt().coerceAtLeast(1), strokeColor)
+            }
+            view.background = bgDrawable
+            if (isLightBg) {
+                tvTitleView.setTextColor(Color.parseColor("#0F172A"))
+                tvMessageView.setTextColor(Color.parseColor("#1E293B"))
+                tvTimeView.setTextColor(Color.parseColor("#475569"))
+            } else {
+                tvTitleView.setTextColor(Color.WHITE)
+                tvMessageView.setTextColor(Color.parseColor("#F8FAFC"))
+                tvTimeView.setTextColor(Color.parseColor("#E2E8F0"))
+            }
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -719,8 +762,41 @@ class OverlayController(
         bmp.recycle()
 
         val gray = RoiMotionDetector.argbToGray(argb)
-        val result = motionDetector.analyze(gray, SAMPLE_W, SAMPLE_H, currentRoiConfig)
+        val now = System.currentTimeMillis()
+        val result = motionDetector.analyze(gray, SAMPLE_W, SAMPLE_H, currentRoiConfig, now)
         lastMotionRatio = result.changeRatio
+
+        // 持续动作 N 秒（默认 5 秒）自动暂停电视播放；若电视已暂停则跳过
+        if (currentRoiConfig.pauseTvOnSustainedMotion) {
+            if (result.isAboveThreshold) {
+                if (sustainedMotionStartMs == 0L) {
+                    sustainedMotionStartMs = now
+                }
+                lastMotionActiveMs = now
+                val requiredMs = currentRoiConfig.pauseTvDurationSec * 1000L
+                if (now - sustainedMotionStartMs >= requiredMs && now - lastAutoPauseTvMs >= AUTO_PAUSE_COOLDOWN_MS) {
+                    lastAutoPauseTvMs = now
+                    sustainedMotionStartMs = 0L
+                    val pauseRes = TvPlaybackPauser.pauseIfPlaying(context, effectiveVolume() > 0)
+                    if (pauseRes.attempted) {
+                        val camName = currentCamera?.name ?: "摄像头"
+                        val title = "已自动暂停电视"
+                        val msg = "[$camName] 画面持续变动已达 ${currentRoiConfig.pauseTvDurationSec} 秒"
+                        showAlertBanner(
+                            title = title,
+                            message = msg,
+                            bannerSec = currentRoiConfig.bannerSec,
+                            playSound = false
+                        )
+                        onRoiAlert(title, msg, result.changeRatio)
+                    }
+                }
+            } else if (sustainedMotionStartMs != 0L && now - lastMotionActiveMs > SUSTAINED_GAP_TOLERANCE_MS) {
+                sustainedMotionStartMs = 0L
+            }
+        } else {
+            sustainedMotionStartMs = 0L
+        }
 
         if (result.triggered) {
             val camName = currentCamera?.name ?: "摄像头"
@@ -924,5 +1000,7 @@ class OverlayController(
         private const val MOTION_POLL_INTERVAL_MS = 1000L
         private const val RECONNECT_DELAY_MS = 3500L
         private const val STALL_TIMEOUT_MS = 7000L
+        private const val SUSTAINED_GAP_TOLERANCE_MS = 1800L
+        private const val AUTO_PAUSE_COOLDOWN_MS = 20000L
     }
 }

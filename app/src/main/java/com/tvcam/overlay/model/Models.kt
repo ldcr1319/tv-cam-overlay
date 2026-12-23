@@ -103,6 +103,8 @@ data class RoiConfig(
     val autoPopupOnMotion: Boolean = false, // 平时隐身守望，有变动才自动显示小窗
     val popupDurationSec: Int = 20,         // 变动弹出后保持显示秒数（静止后自动隐身）
     val popupVolume: Int = 80,              // 自动弹出时的摄像头音量（0=静音，1..150=出声）
+    val pauseTvOnSustainedMotion: Boolean = false, // 动作/声音持续 N 秒自动暂停电视播放
+    val pauseTvDurationSec: Int = 5,               // 持续多少秒触发自动暂停（默认 5 秒）
     val x: Float = 0.2f,
     val y: Float = 0.2f,
     val w: Float = 0.6f,
@@ -123,6 +125,7 @@ data class RoiConfig(
         return copy(
             popupDurationSec = popupDurationSec.coerceIn(5, 600),
             popupVolume = popupVolume.coerceIn(0, 150),
+            pauseTvDurationSec = pauseTvDurationSec.coerceIn(2, 60),
             x = nx,
             y = ny,
             w = nw,
@@ -141,6 +144,8 @@ data class RoiConfig(
         .put("autoPopupOnMotion", autoPopupOnMotion)
         .put("popupDurationSec", popupDurationSec)
         .put("popupVolume", popupVolume)
+        .put("pauseTvOnSustainedMotion", pauseTvOnSustainedMotion)
+        .put("pauseTvDurationSec", pauseTvDurationSec)
         .put("x", x.toDouble())
         .put("y", y.toDouble())
         .put("w", w.toDouble())
@@ -161,6 +166,8 @@ data class RoiConfig(
                 autoPopupOnMotion = obj.optBoolean("autoPopupOnMotion", false),
                 popupDurationSec = obj.optInt("popupDurationSec", 20),
                 popupVolume = obj.optInt("popupVolume", 80),
+                pauseTvOnSustainedMotion = obj.optBoolean("pauseTvOnSustainedMotion", false),
+                pauseTvDurationSec = obj.optInt("pauseTvDurationSec", 5),
                 x = obj.optDouble("x", 0.2).toFloat(),
                 y = obj.optDouble("y", 0.2).toFloat(),
                 w = obj.optDouble("w", 0.6).toFloat(),
@@ -185,6 +192,8 @@ data class AppConfig(
     val activeCameraId: String = "",
     val autoStartOnBoot: Boolean = true,
     val webPort: Int = 8088,
+    val uiTheme: String = "dark", // "dark" | "light"
+    val alertBannerBgColor: String = DEFAULT_ALERT_BG_COLOR,
     val webhookAutoOpen: Boolean = true,
     val webhookDurationSec: Int = 20,
     val webhookVolume: Int = 80,
@@ -203,6 +212,8 @@ data class AppConfig(
             .put("activeCameraId", activeCameraId)
             .put("autoStartOnBoot", autoStartOnBoot)
             .put("webPort", webPort)
+            .put("uiTheme", uiTheme)
+            .put("alertBannerBgColor", alertBannerBgColor)
             .put("webhookAutoOpen", webhookAutoOpen)
             .put("webhookDurationSec", webhookDurationSec)
             .put("webhookVolume", webhookVolume)
@@ -212,6 +223,19 @@ data class AppConfig(
     }
 
     companion object {
+        const val DEFAULT_ALERT_BG_COLOR = "#E6B91C1C"
+
+        fun normalizeTheme(raw: String?): String =
+            if (raw.equals("light", ignoreCase = true)) "light" else "dark"
+
+        fun normalizeHexColor(raw: String?, fallback: String = DEFAULT_ALERT_BG_COLOR): String {
+            val s = raw?.trim().orEmpty()
+            if (s.matches(Regex("^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"))) {
+                return s.uppercase()
+            }
+            return fallback
+        }
+
         fun fromJson(obj: JSONObject?): AppConfig {
             if (obj == null) return AppConfig()
             val list = mutableListOf<CustomCamera>()
@@ -230,6 +254,8 @@ data class AppConfig(
                 activeCameraId = obj.optString("activeCameraId", ""),
                 autoStartOnBoot = obj.optBoolean("autoStartOnBoot", true),
                 webPort = obj.optInt("webPort", 8088).coerceIn(1024, 65535),
+                uiTheme = normalizeTheme(obj.optString("uiTheme", "dark")),
+                alertBannerBgColor = normalizeHexColor(obj.optString("alertBannerBgColor", DEFAULT_ALERT_BG_COLOR)),
                 webhookAutoOpen = obj.optBoolean("webhookAutoOpen", true),
                 webhookDurationSec = obj.optInt("webhookDurationSec", 20).coerceIn(5, 600),
                 webhookVolume = obj.optInt("webhookVolume", 80).coerceIn(0, 150),
@@ -249,7 +275,9 @@ data class AlertPayload(
     val durationSec: Int? = null,
     val bannerSec: Int = 8,
     val sound: Boolean = true,
-    val volume: Int? = null
+    val volume: Int? = null,
+    val bgColor: String? = null,
+    val pauseTv: Boolean = false
 ) {
     companion object {
         fun fromJson(obj: JSONObject): AlertPayload {
@@ -271,6 +299,12 @@ data class AlertPayload(
             } else {
                 null
             }
+            val bgColorRaw = if (obj.has("bgColor") && !obj.isNull("bgColor")) {
+                val c = obj.optString("bgColor", "").trim()
+                if (c.matches(Regex("^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"))) c.uppercase() else null
+            } else {
+                null
+            }
             return AlertPayload(
                 title = title,
                 message = message,
@@ -279,7 +313,9 @@ data class AlertPayload(
                 durationSec = duration,
                 bannerSec = obj.optInt("bannerSec", 8).coerceIn(2, 60),
                 sound = obj.optBoolean("sound", true),
-                volume = volume
+                volume = volume,
+                bgColor = bgColorRaw,
+                pauseTv = obj.optBoolean("pauseTv", false)
             )
         }
     }

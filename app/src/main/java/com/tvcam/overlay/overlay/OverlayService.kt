@@ -27,6 +27,7 @@ import com.tvcam.overlay.model.RoiConfig
 import com.tvcam.overlay.model.SourceMode
 import com.tvcam.overlay.ui.MainActivity
 import com.tvcam.overlay.util.NetworkUtils
+import com.tvcam.overlay.util.TvPlaybackPauser
 import com.tvcam.overlay.web.LocalWebServer
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArraySet
@@ -45,6 +46,9 @@ class OverlayService : Service() {
     private val ioExecutor = Executors.newCachedThreadPool()
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val alertHistory = ArrayDeque<AlertRecord>(MAX_ALERT_HISTORY)
+    private var webhookBurstStartMs: Long = 0L
+    private var lastWebhookMs: Long = 0L
+    private var lastWebhookPauseMs: Long = 0L
 
     @Volatile
     private var cachedGo2RtcCameras: List<CameraItem> = emptyList()
@@ -64,7 +68,9 @@ class OverlayService : Service() {
             onRoiAlert = { title, message, _ ->
                 recordAlert("roi", title, message)
             }
-        )
+        ).apply {
+            defaultBannerBgColor = configStore.get().alertBannerBgColor
+        }
 
         startForegroundNotification()
         startWebServer(configStore.get().webPort)
@@ -271,6 +277,25 @@ class OverlayService : Service() {
         return updated
     }
 
+    fun updateAppearanceSettings(
+        uiTheme: String?,
+        alertBannerBgColor: String?
+    ): AppConfig {
+        val updated = configStore.update { cfg ->
+            cfg.copy(
+                uiTheme = if (uiTheme != null) AppConfig.normalizeTheme(uiTheme) else cfg.uiTheme,
+                alertBannerBgColor = if (alertBannerBgColor != null) {
+                    AppConfig.normalizeHexColor(alertBannerBgColor, cfg.alertBannerBgColor)
+                } else {
+                    cfg.alertBannerBgColor
+                }
+            )
+        }
+        overlayController.defaultBannerBgColor = updated.alertBannerBgColor
+        notifyListeners()
+        return updated
+    }
+
     fun updateSourceSettings(
         mode: SourceMode,
         externalUrl: String?,
@@ -320,6 +345,11 @@ class OverlayService : Service() {
         return updated
     }
 
+    fun pauseTvPlayback(): TvPlaybackPauser.PauseResult {
+        val selfAudio = overlayController.isShowing && overlayController.effectiveVolume() > 0
+        return TvPlaybackPauser.pauseIfPlaying(this, selfAudio)
+    }
+
     fun triggerWebhookAlert(payload: AlertPayload): Result<Unit> {
         val cfg = configStore.get()
         recordAlert("webhook", payload.title, payload.message)
@@ -327,8 +357,28 @@ class OverlayService : Service() {
             title = payload.title,
             message = payload.message,
             bannerSec = payload.bannerSec,
-            playSound = payload.sound
+            playSound = payload.sound,
+            bgColorHex = payload.bgColor ?: cfg.alertBannerBgColor
         )
+
+        // 若推送显式要求暂停，或开启了“持续N秒自动暂停”且短时间内持续收到推送达到阈值，则暂停电视（已暂停会跳过）
+        val now = System.currentTimeMillis()
+        if (payload.pauseTv) {
+            pauseTvPlayback()
+            lastWebhookPauseMs = now
+        } else if (cfg.roi.pauseTvOnSustainedMotion) {
+            if (webhookBurstStartMs == 0L || now - lastWebhookMs > 10_000L) {
+                webhookBurstStartMs = now
+            }
+            lastWebhookMs = now
+            if (now - webhookBurstStartMs >= cfg.roi.pauseTvDurationSec * 1000L &&
+                now - lastWebhookPauseMs >= 20_000L
+            ) {
+                pauseTvPlayback()
+                lastWebhookPauseMs = now
+                webhookBurstStartMs = 0L
+            }
+        }
 
         val shouldAutoOpen = payload.autoOpenOverlay ?: cfg.webhookAutoOpen
         if (shouldAutoOpen) {
