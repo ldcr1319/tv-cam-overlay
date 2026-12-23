@@ -66,7 +66,7 @@ data class OverlayConfig(
         posX = posX.coerceIn(0f, 1f),
         posY = posY.coerceIn(0f, 1f),
         sizePercent = sizePercent.coerceIn(15, 100),
-        volume = volume.coerceIn(0, 100),
+        volume = volume.coerceIn(0, 150),
         networkCachingMs = networkCachingMs.coerceIn(100, 3000)
     )
 
@@ -97,6 +97,9 @@ data class OverlayConfig(
 
 data class RoiConfig(
     val enabled: Boolean = false,
+    val autoPopupOnMotion: Boolean = false, // 平时隐身守望，有变动才自动显示小窗
+    val popupDurationSec: Int = 20,         // 变动弹出后保持显示秒数（静止后自动隐身）
+    val popupVolume: Int = 80,              // 自动弹出时的摄像头音量（0=静音，1..150=出声）
     val x: Float = 0.2f,
     val y: Float = 0.2f,
     val w: Float = 0.6f,
@@ -115,6 +118,8 @@ data class RoiConfig(
         val nw = w.coerceIn(0.05f, 1f - nx)
         val nh = h.coerceIn(0.05f, 1f - ny)
         return copy(
+            popupDurationSec = popupDurationSec.coerceIn(5, 600),
+            popupVolume = popupVolume.coerceIn(0, 150),
             x = nx,
             y = ny,
             w = nw,
@@ -130,6 +135,9 @@ data class RoiConfig(
 
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
+        .put("autoPopupOnMotion", autoPopupOnMotion)
+        .put("popupDurationSec", popupDurationSec)
+        .put("popupVolume", popupVolume)
         .put("x", x.toDouble())
         .put("y", y.toDouble())
         .put("w", w.toDouble())
@@ -147,6 +155,9 @@ data class RoiConfig(
             if (obj == null) return RoiConfig()
             return RoiConfig(
                 enabled = obj.optBoolean("enabled", false),
+                autoPopupOnMotion = obj.optBoolean("autoPopupOnMotion", false),
+                popupDurationSec = obj.optInt("popupDurationSec", 20),
+                popupVolume = obj.optInt("popupVolume", 80),
                 x = obj.optDouble("x", 0.2).toFloat(),
                 y = obj.optDouble("y", 0.2).toFloat(),
                 w = obj.optDouble("w", 0.6).toFloat(),
@@ -171,6 +182,9 @@ data class AppConfig(
     val activeCameraId: String = "",
     val autoStartOnBoot: Boolean = true,
     val webPort: Int = 8088,
+    val webhookAutoOpen: Boolean = true,
+    val webhookDurationSec: Int = 20,
+    val webhookVolume: Int = 80,
     val overlay: OverlayConfig = OverlayConfig(),
     val roi: RoiConfig = RoiConfig(),
     val customCameras: List<CustomCamera> = emptyList()
@@ -186,6 +200,9 @@ data class AppConfig(
             .put("activeCameraId", activeCameraId)
             .put("autoStartOnBoot", autoStartOnBoot)
             .put("webPort", webPort)
+            .put("webhookAutoOpen", webhookAutoOpen)
+            .put("webhookDurationSec", webhookDurationSec)
+            .put("webhookVolume", webhookVolume)
             .put("overlay", overlay.toJson())
             .put("roi", roi.toJson())
             .put("customCameras", customs)
@@ -210,6 +227,9 @@ data class AppConfig(
                 activeCameraId = obj.optString("activeCameraId", ""),
                 autoStartOnBoot = obj.optBoolean("autoStartOnBoot", true),
                 webPort = obj.optInt("webPort", 8088).coerceIn(1024, 65535),
+                webhookAutoOpen = obj.optBoolean("webhookAutoOpen", true),
+                webhookDurationSec = obj.optInt("webhookDurationSec", 20).coerceIn(5, 600),
+                webhookVolume = obj.optInt("webhookVolume", 80).coerceIn(0, 150),
                 overlay = OverlayConfig.fromJson(obj.optJSONObject("overlay")),
                 roi = RoiConfig.fromJson(obj.optJSONObject("roi")),
                 customCameras = list
@@ -222,24 +242,41 @@ data class AlertPayload(
     val title: String,
     val message: String,
     val stream: String? = null,
-    val autoOpenOverlay: Boolean = false,
-    val durationSec: Int = 15,
+    val autoOpenOverlay: Boolean? = null,
+    val durationSec: Int? = null,
     val bannerSec: Int = 8,
-    val sound: Boolean = true
+    val sound: Boolean = true,
+    val volume: Int? = null
 ) {
     companion object {
         fun fromJson(obj: JSONObject): AlertPayload {
             val title = obj.optString("title", "监控报警").trim().ifEmpty { "监控报警" }
             val message = obj.optString("message", "收到监控报警事件").trim().ifEmpty { "收到监控报警事件" }
             val streamRaw = obj.optString("stream", "").trim()
+            val autoOpen = if (obj.has("autoOpenOverlay") && !obj.isNull("autoOpenOverlay")) {
+                obj.optBoolean("autoOpenOverlay")
+            } else {
+                null
+            }
+            val duration = if (obj.has("durationSec") && !obj.isNull("durationSec")) {
+                obj.optInt("durationSec", 15).coerceIn(3, 600)
+            } else {
+                null
+            }
+            val volume = if (obj.has("volume") && !obj.isNull("volume")) {
+                obj.optInt("volume", 80).coerceIn(0, 150)
+            } else {
+                null
+            }
             return AlertPayload(
                 title = title,
                 message = message,
                 stream = streamRaw.ifEmpty { null },
-                autoOpenOverlay = obj.optBoolean("autoOpenOverlay", false),
-                durationSec = obj.optInt("durationSec", 15).coerceIn(3, 600),
+                autoOpenOverlay = autoOpen,
+                durationSec = duration,
                 bannerSec = obj.optInt("bannerSec", 8).coerceIn(2, 60),
-                sound = obj.optBoolean("sound", true)
+                sound = obj.optBoolean("sound", true),
+                volume = volume
             )
         }
     }

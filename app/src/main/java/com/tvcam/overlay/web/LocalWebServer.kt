@@ -27,6 +27,7 @@ class LocalWebServer(
                 path == "/api/status" && session.method == Method.GET -> handleStatus()
                 path == "/api/snapshot.jpg" && session.method == Method.GET -> handleSnapshot()
                 path == "/api/overlay/open" && session.method == Method.POST -> handleOverlayOpen(session)
+                path == "/api/overlay/stealth" && session.method == Method.POST -> handleOverlayStealth(session)
                 path == "/api/overlay/close" && session.method == Method.POST -> {
                     service.closeOverlay()
                     okJson(JSONObject().put("overlayShowing", false))
@@ -37,6 +38,7 @@ class LocalWebServer(
                 }
                 path == "/api/overlay/config" && session.method == Method.POST -> handleOverlayConfig(session)
                 path == "/api/settings" && session.method == Method.POST -> handleSettings(session)
+                path == "/api/webhook/settings" && session.method == Method.POST -> handleWebhookSettings(session)
                 path == "/api/cameras/refresh" && session.method == Method.POST -> handleRefreshCameras()
                 path == "/api/cameras/custom" && session.method == Method.POST -> handleAddCustomCamera(session)
                 path == "/api/cameras/custom" && session.method == Method.DELETE -> handleDeleteCustomCamera(session)
@@ -72,6 +74,9 @@ class LocalWebServer(
             .put("config", cfg.toJson())
             .put("cameras", cams)
             .put("overlayShowing", service.overlayController.isShowing)
+            .put("stealthHidden", service.overlayController.isStealthHidden)
+            .put("stealthMonitorMode", service.overlayController.stealthMonitorMode)
+            .put("effectiveVolume", service.overlayController.effectiveVolume())
             .put("currentCamera", service.overlayController.currentCamera?.toJson() ?: JSONObject.NULL)
             .put("playerState", service.overlayController.playerStateText)
             .put("hasOverlayPermission", service.overlayController.hasOverlayPermission())
@@ -108,6 +113,26 @@ class LocalWebServer(
         } else {
             errorJson(Response.Status.BAD_REQUEST, result.exceptionOrNull()?.message ?: "开启失败")
         }
+    }
+
+    private fun handleOverlayStealth(session: IHTTPSession): Response {
+        val body = readJsonBody(session)
+        val cameraId = body.optString("cameraId", "").trim().ifEmpty { null }
+        val result = service.startStealthMonitor(cameraId)
+        return if (result.isSuccess) {
+            okJson(JSONObject().put("camera", result.getOrThrow().toJson()))
+        } else {
+            errorJson(Response.Status.BAD_REQUEST, result.exceptionOrNull()?.message ?: "启动静默守望失败")
+        }
+    }
+
+    private fun handleWebhookSettings(session: IHTTPSession): Response {
+        val body = readJsonBody(session)
+        val autoOpen = if (body.has("webhookAutoOpen")) body.optBoolean("webhookAutoOpen") else null
+        val duration = if (body.has("webhookDurationSec")) body.optInt("webhookDurationSec") else null
+        val volume = if (body.has("webhookVolume")) body.optInt("webhookVolume") else null
+        val updated = service.updateWebhookSettings(autoOpen, duration, volume)
+        return okJson(JSONObject().put("config", updated.toJson()))
     }
 
     private fun handleOverlayConfig(session: IHTTPSession): Response {
@@ -179,6 +204,9 @@ class LocalWebServer(
         val updated = service.updateRoiConfig { cur ->
             RoiConfig(
                 enabled = if (body.has("enabled")) body.optBoolean("enabled", cur.enabled) else cur.enabled,
+                autoPopupOnMotion = if (body.has("autoPopupOnMotion")) body.optBoolean("autoPopupOnMotion", cur.autoPopupOnMotion) else cur.autoPopupOnMotion,
+                popupDurationSec = if (body.has("popupDurationSec")) body.optInt("popupDurationSec", cur.popupDurationSec) else cur.popupDurationSec,
+                popupVolume = if (body.has("popupVolume")) body.optInt("popupVolume", cur.popupVolume) else cur.popupVolume,
                 x = if (body.has("x")) body.optDouble("x", cur.x.toDouble()).toFloat() else cur.x,
                 y = if (body.has("y")) body.optDouble("y", cur.y.toDouble()).toFloat() else cur.y,
                 w = if (body.has("w")) body.optDouble("w", cur.w.toDouble()).toFloat() else cur.w,

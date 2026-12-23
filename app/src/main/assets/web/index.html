@@ -163,13 +163,13 @@
       </div>
       <div class="row">
         <button id="btnToggle" class="btn primary" onclick="toggleOverlay()">开启浮窗</button>
-        <button class="btn" onclick="apiPost('/api/overlay/reconnect').then(()=>toast('已发起重连'))">重连画面</button>
-        <button class="btn" onclick="refreshStreams()">刷新列表</button>
+        <button id="btnStealth" class="btn success" onclick="startStealth()">隐身守望</button>
+        <button class="btn" onclick="apiPost('/api/overlay/reconnect').then(()=>toast('已发起重连'))">重连</button>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title"><span>选择摄像头 / 码流</span><span id="camCount" class="muted">0 个</span></div>
+      <div class="card-title"><span>选择摄像头 / 码流</span><span><span id="camCount" class="muted" style="margin-right:8px;">0 个</span><button class="btn sm" onclick="refreshStreams()">刷新</button></span></div>
       <div id="camList" class="cam-list"></div>
     </div>
 
@@ -204,9 +204,19 @@
         <label><span>浮窗尺寸</span><span id="sizeVal">26%</span></label>
         <input id="rngSize" type="range" min="15" max="100" value="26" oninput="sizeVal.textContent=this.value+'%'; renderStage()" onchange="saveOverlay({sizePercent:+this.value})" />
       </div>
+      <div class="switch-row">
+        <span>开启摄像头声音（播放实时拾音）</span>
+        <input id="chkAudioOn" type="checkbox" onchange="toggleAudioSwitch(this.checked)" />
+      </div>
+      <div class="row" style="margin:8px 0;">
+        <button class="btn sm" onclick="setVol(0)">静音</button>
+        <button class="btn sm" onclick="setVol(50)">50%</button>
+        <button class="btn sm" onclick="setVol(100)">100%</button>
+        <button class="btn sm" onclick="setVol(150)">150%增益</button>
+      </div>
       <div class="field">
         <label><span>摄像头音量</span><span id="volVal">0%</span></label>
-        <input id="rngVol" type="range" min="0" max="100" value="0" oninput="volVal.textContent=this.value+'%'" onchange="saveOverlay({volume:+this.value})" />
+        <input id="rngVol" type="range" min="0" max="150" value="0" oninput="volVal.textContent=this.value+'%'; document.getElementById('chkAudioOn').checked=(+this.value>0)" onchange="saveOverlay({volume:+this.value})" />
       </div>
       <div class="field">
         <label><span>网络缓冲（越小越低延迟）</span><span id="cacheVal">350 ms</span></label>
@@ -241,8 +251,22 @@
         <input id="chkRoiEnabled" type="checkbox" />
       </div>
       <div class="switch-row">
-        <span>报警附带柔和提示音</span>
+        <span>平时隐藏小窗，有画面变动才自动弹出</span>
+        <input id="chkRoiAutoPopup" type="checkbox" />
+      </div>
+      <div class="switch-row">
+        <span>报警附带柔和叮咚提示音</span>
         <input id="chkRoiSound" type="checkbox" />
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="field">
+          <label><span>弹出后显示时长(秒)</span></label>
+          <input id="inpRoiPopupDur" type="number" min="5" max="600" value="20" />
+        </div>
+        <div class="field">
+          <label><span>弹出时摄像头音量</span><span id="roiPopupVolVal">80%</span></label>
+          <input id="rngRoiPopupVol" type="range" min="0" max="150" value="80" oninput="roiPopupVolVal.textContent=this.value+'%'" />
+        </div>
       </div>
       <div class="field" style="margin-top:10px;">
         <label><span>灵敏度（越高越容易触发）</span><span id="roiSensVal">55</span></label>
@@ -271,8 +295,9 @@
         <input id="inpRoiMsg" type="text" value="警戒区域检测到画面变动" />
       </div>
       <div class="row">
-        <button class="btn primary" onclick="saveRoi()">保存区域报警配置</button>
-        <button class="btn" onclick="sendTestAlert()">测试文字+提示音</button>
+        <button class="btn primary" onclick="saveRoi()">保存区域设置</button>
+        <button class="btn success" onclick="saveRoiAndStealth()">保存并隐身守望</button>
+        <button class="btn" onclick="sendTestAlert()">测试文字</button>
       </div>
     </div>
 
@@ -361,16 +386,36 @@
   <!-- Tab 4: HA 看家助手联动 -->
   <section id="tab-ha" class="panel">
     <div class="card">
+      <div class="card-title"><span>收到消息推送时默认行为</span></div>
+      <div class="switch-row">
+        <span>收到 HA / 外部推送时默认自动弹出小窗</span>
+        <input id="chkWhAutoOpen" type="checkbox" />
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="field">
+          <label><span>自动弹出显示时长(秒)</span></label>
+          <input id="inpWhDuration" type="number" min="5" max="600" value="20" />
+        </div>
+        <div class="field">
+          <label><span>弹出时摄像头声音</span><span id="whVolVal">80%</span></label>
+          <input id="rngWhVol" type="range" min="0" max="150" value="80" oninput="whVolVal.textContent=this.value+'%'" />
+        </div>
+      </div>
+      <div class="muted" style="margin-bottom:10px;">平时不显示悬浮窗，收到推送后自动出画面+出声音，倒计时结束自动收起并静音；连续收到推送自动续期。</div>
+      <button class="btn primary" style="width:100%;" onclick="saveWebhookSettings()">保存推送自动弹窗配置</button>
+    </div>
+
+    <div class="card">
       <div class="card-title"><span>Home Assistant / 小米看家助手联动接口</span></div>
       <div class="muted" style="margin-bottom:8px;">
-        在 Home Assistant 中通过小米官方集成 <code>ha_xiaomi_home</code> 监听小米摄像机 4 变焦版的人形、移动、哭声等事件，触发下方 Webhook 即可在电视弹出文字横幅 + 提示音 + 自动小窗。
+        在 Home Assistant 中通过小米官方集成 <code>ha_xiaomi_home</code> 监听小米摄像机 4 变焦版的人形、移动、哭声等事件，触发下方 Webhook 即可在电视弹出文字横幅 + 提示音 + 自动小窗出声。
       </div>
       <div class="field">
         <label><span>本机 Webhook 地址（POST JSON）</span></label>
         <input id="inpWebhookUrl" type="text" readonly />
       </div>
       <div class="log-box" id="haExampleBox"></div>
-      <button class="btn primary" style="width:100%; margin-top:10px;" onclick="sendTestWebhookPopup()">模拟 HA 触发“人形报警 + 自动弹小窗 10 秒”</button>
+      <button class="btn primary" style="width:100%; margin-top:10px;" onclick="sendTestWebhookPopup()">模拟 HA 触发“人形报警 + 自动弹小窗出声 10 秒”</button>
     </div>
   </section>
 </main>
@@ -438,11 +483,21 @@ function renderAll() {
   const ov = cfg.overlay;
 
   const badge = document.getElementById('statusBadge');
-  badge.textContent = state.overlayShowing ? ('播放中 · ' + state.playerState) : '已连接电视';
-  badge.className = 'badge ' + (state.overlayShowing ? 'ok' : '');
+  if (state.stealthHidden) {
+    badge.textContent = '静默守望中（已隐身）';
+    badge.className = 'badge warn';
+  } else if (state.overlayShowing) {
+    badge.textContent = '播放中 · ' + state.playerState;
+    badge.className = 'badge ok';
+  } else {
+    badge.textContent = '已连接电视';
+    badge.className = 'badge';
+  }
 
   document.getElementById('permWarn').style.display = state.hasOverlayPermission ? 'none' : 'block';
-  document.getElementById('playerStateText').textContent = state.playerState || '未开启';
+  document.getElementById('playerStateText').textContent = state.stealthHidden
+    ? '隐身守望中（有画面变动自动弹出）'
+    : (state.playerState || '未开启');
   const btnToggle = document.getElementById('btnToggle');
   btnToggle.textContent = state.overlayShowing ? '关闭浮窗' : '开启浮窗';
   btnToggle.className = 'btn ' + (state.overlayShowing ? 'danger' : 'primary');
@@ -468,6 +523,7 @@ function renderAll() {
   // 滑块与开关
   document.getElementById('rngSize').value = ov.sizePercent;
   document.getElementById('sizeVal').textContent = ov.sizePercent + '%';
+  document.getElementById('chkAudioOn').checked = ov.volume > 0;
   document.getElementById('rngVol').value = ov.volume;
   document.getElementById('volVal').textContent = ov.volume + '%';
   document.getElementById('rngCache').value = ov.networkCachingMs;
@@ -480,7 +536,11 @@ function renderAll() {
   const roi = cfg.roi;
   roiDraft = { x: roi.x, y: roi.y, w: roi.w, h: roi.h };
   document.getElementById('chkRoiEnabled').checked = !!roi.enabled;
+  document.getElementById('chkRoiAutoPopup').checked = !!roi.autoPopupOnMotion;
   document.getElementById('chkRoiSound').checked = !!roi.soundEnabled;
+  document.getElementById('inpRoiPopupDur').value = roi.popupDurationSec || 20;
+  document.getElementById('rngRoiPopupVol').value = roi.popupVolume != null ? roi.popupVolume : 80;
+  document.getElementById('roiPopupVolVal').textContent = (roi.popupVolume != null ? roi.popupVolume : 80) + '%';
   document.getElementById('rngRoiSens').value = roi.sensitivity;
   document.getElementById('roiSensVal').textContent = roi.sensitivity;
   document.getElementById('inpRoiFrames').value = roi.consecutiveFrames;
@@ -490,6 +550,13 @@ function renderAll() {
   document.getElementById('inpRoiMsg').value = roi.alertMessage;
   document.getElementById('motionLive').textContent = '最近变动率 ' + ((state.lastMotionRatio || 0) * 100).toFixed(1) + '%';
   renderRoiBox();
+
+  // Webhook 默认自动弹窗配置
+  document.getElementById('chkWhAutoOpen').checked = cfg.webhookAutoOpen !== false;
+  document.getElementById('inpWhDuration').value = cfg.webhookDurationSec || 20;
+  const whVol = cfg.webhookVolume != null ? cfg.webhookVolume : 80;
+  document.getElementById('rngWhVol').value = whVol;
+  document.getElementById('whVolVal').textContent = whVol + '%';
 
   // 报警记录
   const alertList = document.getElementById('alertList');
@@ -526,10 +593,10 @@ function renderAll() {
   const webhookUrl = state.webUrl + '/api/alert';
   document.getElementById('inpWebhookUrl').value = webhookUrl;
   document.getElementById('haExampleBox').textContent =
-`# 1) 测试命令（终端可执行）
+`# 1) 测试命令（终端可执行，自动弹小窗+出声音）
 curl -X POST "${webhookUrl}" \\
   -H "Content-Type: application/json; charset=utf-8" \\
-  -d '{"title":"小米看家助手","message":"客厅检测到人形","stream":"xiaomi_zoom_sd","autoOpenOverlay":true,"durationSec":15,"sound":true}'
+  -d '{"title":"小米看家助手","message":"客厅检测到人形","stream":"xiaomi_zoom_sd","autoOpenOverlay":true,"durationSec":20,"volume":80,"sound":true}'
 
 # 2) Home Assistant configuration.yaml
 rest_command:
@@ -538,7 +605,7 @@ rest_command:
     method: post
     content_type: "application/json; charset=utf-8"
     payload: >
-      {"title":"{{ title }}","message":"{{ message }}","stream":"{{ stream | default('') }}","autoOpenOverlay":{{ auto_open | default(true) | tojson }},"durationSec":{{ duration | default(15) }},"sound":true}`;
+      {"title":"{{ title }}","message":"{{ message }}","stream":"{{ stream | default('') }}","autoOpenOverlay":{{ auto_open | default(true) | tojson }},"durationSec":{{ duration | default(20) }},"volume":{{ volume | default(80) }},"sound":true}`;
 }
 
 function renderStage() {
@@ -650,6 +717,25 @@ async function openCamera(cameraId) {
   loadStatus();
 }
 
+async function startStealth() {
+  const res = await apiPost('/api/overlay/stealth', {});
+  toast(res.ok ? '已进入隐身守望（有变动自动弹出）' : (res.error || '启动失败'));
+  loadStatus();
+}
+
+async function toggleAudioSwitch(on) {
+  const curVol = +document.getElementById('rngVol').value || 0;
+  const target = on ? (curVol > 0 ? curVol : 80) : 0;
+  await setVol(target);
+}
+
+async function setVol(vol) {
+  document.getElementById('rngVol').value = vol;
+  document.getElementById('volVal').textContent = vol + '%';
+  document.getElementById('chkAudioOn').checked = vol > 0;
+  await saveOverlay({ volume: vol });
+}
+
 async function setPos(x, y) {
   if (state) { state.config.overlay.posX = x; state.config.overlay.posY = y; renderStage(); }
   await saveOverlay({ posX: x, posY: y });
@@ -684,9 +770,12 @@ function reloadSnapshot() {
   img.src = '/api/snapshot.jpg?t=' + Date.now();
 }
 
-async function saveRoi() {
-  const payload = {
-    enabled: document.getElementById('chkRoiEnabled').checked,
+function collectRoiPayload(forceStealth = false) {
+  return {
+    enabled: forceStealth ? true : document.getElementById('chkRoiEnabled').checked,
+    autoPopupOnMotion: forceStealth ? true : document.getElementById('chkRoiAutoPopup').checked,
+    popupDurationSec: +document.getElementById('inpRoiPopupDur').value || 20,
+    popupVolume: +document.getElementById('rngRoiPopupVol').value,
     soundEnabled: document.getElementById('chkRoiSound').checked,
     x: roiDraft.x, y: roiDraft.y, w: roiDraft.w, h: roiDraft.h,
     sensitivity: +document.getElementById('rngRoiSens').value,
@@ -696,8 +785,29 @@ async function saveRoi() {
     alertTitle: document.getElementById('inpRoiTitle').value,
     alertMessage: document.getElementById('inpRoiMsg').value
   };
-  const res = await apiPost('/api/roi', payload);
+}
+
+async function saveRoi() {
+  const res = await apiPost('/api/roi', collectRoiPayload(false));
   toast(res.ok ? '区域报警设置已保存' : (res.error || '保存失败'));
+  loadStatus();
+}
+
+async function saveRoiAndStealth() {
+  await apiPost('/api/roi', collectRoiPayload(true));
+  const res = await apiPost('/api/overlay/stealth', {});
+  toast(res.ok ? '已保存并启动隐身守望（有画面变动自动弹出）' : (res.error || '启动失败'));
+  loadStatus();
+}
+
+async function saveWebhookSettings() {
+  const payload = {
+    webhookAutoOpen: document.getElementById('chkWhAutoOpen').checked,
+    webhookDurationSec: +document.getElementById('inpWhDuration').value || 20,
+    webhookVolume: +document.getElementById('rngWhVol').value
+  };
+  const res = await apiPost('/api/webhook/settings', payload);
+  toast(res.ok ? '推送自动弹窗设置已保存' : (res.error || '保存失败'));
   loadStatus();
 }
 
@@ -715,16 +825,18 @@ async function sendTestAlert() {
 
 async function sendTestWebhookPopup() {
   const firstCam = state && state.cameras && state.cameras[0] ? state.cameras[0].name : '';
+  const whVol = +document.getElementById('rngWhVol').value;
   const res = await apiPost('/api/alert', {
     title: '小米看家助手（模拟）',
     message: '检测到客厅画面人形移动，已自动弹出监控小窗 10 秒',
     stream: firstCam,
     autoOpenOverlay: true,
     durationSec: 10,
+    volume: whVol,
     bannerSec: 6,
     sound: true
   });
-  toast(res.warning ? ('已弹横幅，小窗提示：' + res.warning) : '已触发模拟报警与自动小窗');
+  toast(res.warning ? ('已弹横幅，小窗提示：' + res.warning) : '已触发模拟报警与自动有声小窗');
   loadStatus();
 }
 

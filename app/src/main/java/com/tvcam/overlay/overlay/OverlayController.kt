@@ -63,6 +63,20 @@ class OverlayController(
     var isShowing: Boolean = false
         private set
 
+    /**
+     * 当前是否处于“隐身守望中”（后台软解持续做画面变动检测，但屏幕完全透明隐藏且静音）。
+     */
+    @Volatile
+    var isStealthHidden: Boolean = false
+        private set
+
+    /**
+     * 是否开启了“隐身守望模式”（自动弹出倒计时结束后退回隐身，而不是彻底关闭监测）。
+     */
+    @Volatile
+    var stealthMonitorMode: Boolean = false
+        private set
+
     @Volatile
     var currentCamera: CameraItem? = null
         private set
@@ -78,10 +92,16 @@ class OverlayController(
     private var currentOverlayConfig: OverlayConfig = OverlayConfig()
     private var currentRoiConfig: RoiConfig = RoiConfig()
     private var openedByAutoAlert = false
+    private var activeVolumeOverride: Int? = null
     private var forceSoftwareFallback = false
     @Volatile
     private var lastFrameUpdateMs: Long = 0L
     private var playbackStartMs: Long = 0L
+
+    fun effectiveVolume(): Int {
+        if (isStealthHidden) return 0
+        return (activeVolumeOverride ?: currentOverlayConfig.volume).coerceIn(0, 150)
+    }
 
     private val motionPollRunnable = object : Runnable {
         override fun run() {
@@ -98,7 +118,9 @@ class OverlayController(
         camera: CameraItem,
         overlayConfig: OverlayConfig,
         roiConfig: RoiConfig,
-        autoCloseAfterSec: Int? = null
+        autoCloseAfterSec: Int? = null,
+        stealth: Boolean = false,
+        volumeOverride: Int? = null
     ): Boolean {
         if (!hasOverlayPermission()) {
             playerStateText = "缺少悬浮窗权限"
@@ -108,24 +130,51 @@ class OverlayController(
 
         mainHandler.post {
             val wasAlreadyShowing = isShowing
+            val prevCameraUrl = currentCamera?.rtspUrl
+            val prevAudioEnabled = effectiveVolume() > 0
+
             currentCamera = camera
             currentOverlayConfig = overlayConfig.normalized()
             currentRoiConfig = roiConfig.normalized()
-            motionDetector.reset()
+            if (prevCameraUrl != camera.rtspUrl) {
+                motionDetector.reset()
+            }
 
             cancelAutoClose()
-            if (autoCloseAfterSec != null && !wasAlreadyShowing) {
-                openedByAutoAlert = true
-                val task = Runnable {
-                    if (openedByAutoAlert) {
-                        hide()
+            when {
+                stealth -> {
+                    // 进入隐身守望：平时透明隐藏且静音，有画面变动/推送才弹出
+                    stealthMonitorMode = true
+                    isStealthHidden = true
+                    openedByAutoAlert = false
+                    activeVolumeOverride = null
+                }
+
+                autoCloseAfterSec != null -> {
+                    // 推送/事件自动弹出：若原本关闭则定时关闭；若原本隐身守望则定时退回隐身；若用户手动开着则不误关
+                    val wasVisibleManual = wasAlreadyShowing && !isStealthHidden && !openedByAutoAlert && !stealthMonitorMode
+                    isStealthHidden = false
+                    if (volumeOverride != null) {
+                        activeVolumeOverride = volumeOverride.coerceIn(0, 150)
+                    }
+                    if (!wasVisibleManual) {
+                        if (!stealthMonitorMode) {
+                            openedByAutoAlert = true
+                        }
+                        scheduleAutoReturnOrClose(autoCloseAfterSec)
                     }
                 }
-                autoCloseOverlayRunnable = task
-                mainHandler.postDelayed(task, autoCloseAfterSec * 1000L)
-            } else if (autoCloseAfterSec == null) {
-                openedByAutoAlert = false
+
+                else -> {
+                    // 用户手动常驻开启
+                    stealthMonitorMode = false
+                    isStealthHidden = false
+                    openedByAutoAlert = false
+                    activeVolumeOverride = null
+                }
             }
+
+            val newAudioEnabled = effectiveVolume() > 0
 
             if (overlayView == null) {
                 createOverlayWindow()
@@ -135,8 +184,13 @@ class OverlayController(
             }
 
             isShowing = true
-            if (surfaceReady) {
+            val needRestartStream = !wasAlreadyShowing ||
+                prevCameraUrl != camera.rtspUrl ||
+                prevAudioEnabled != newAudioEnabled
+            if (surfaceReady && needRestartStream) {
                 startPlaybackInternal(camera.rtspUrl)
+            } else if (surfaceReady && newAudioEnabled) {
+                mediaPlayer?.setVolume(effectiveVolume())
             }
             mainHandler.removeCallbacks(motionPollRunnable)
             mainHandler.postDelayed(motionPollRunnable, MOTION_POLL_INTERVAL_MS)
@@ -151,6 +205,9 @@ class OverlayController(
             cancelReconnect()
             mainHandler.removeCallbacks(motionPollRunnable)
             openedByAutoAlert = false
+            stealthMonitorMode = false
+            isStealthHidden = false
+            activeVolumeOverride = null
             isShowing = false
             surfaceReady = false
             releasePlayerInternal()
@@ -177,9 +234,14 @@ class OverlayController(
         mainHandler.post {
             val oldHw = currentOverlayConfig.hardwareDecode
             val oldCache = currentOverlayConfig.networkCachingMs
-            val oldAudioEnabled = currentOverlayConfig.volume > 0
+            val oldAudioEnabled = effectiveVolume() > 0
+            val oldVolume = currentOverlayConfig.volume
             currentOverlayConfig = overlayConfig.normalized()
-            val newAudioEnabled = currentOverlayConfig.volume > 0
+            if (oldVolume != currentOverlayConfig.volume) {
+                // 用户手动调了音量时，以手动设置为准
+                activeVolumeOverride = null
+            }
+            val newAudioEnabled = effectiveVolume() > 0
             if (oldHw != currentOverlayConfig.hardwareDecode) {
                 forceSoftwareFallback = false
             }
@@ -193,8 +255,8 @@ class OverlayController(
                 oldAudioEnabled != newAudioEnabled
             ) {
                 currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
-            } else {
-                mediaPlayer?.setVolume(currentOverlayConfig.volume)
+            } else if (newAudioEnabled) {
+                mediaPlayer?.setVolume(effectiveVolume())
             }
             onStateChange()
         }
@@ -204,7 +266,16 @@ class OverlayController(
         mainHandler.post {
             currentRoiConfig = roiConfig.normalized()
             motionDetector.reset()
+            if (!currentRoiConfig.enabled || !currentRoiConfig.autoPopupOnMotion) {
+                if (stealthMonitorMode && isStealthHidden) {
+                    // 关掉隐身守望开关时直接退出隐身释放资源
+                    hide()
+                    return@post
+                }
+                stealthMonitorMode = false
+            }
             applyOverlayUiInternal()
+            onStateChange()
         }
     }
 
@@ -347,7 +418,8 @@ class OverlayController(
         if (!tv.isAvailable) return
 
         val useHw = currentOverlayConfig.hardwareDecode && !forceSoftwareFallback
-        val audioEnabled = currentOverlayConfig.volume > 0
+        val targetVolume = effectiveVolume()
+        val audioEnabled = targetVolume > 0
         playbackStartMs = System.currentTimeMillis()
         lastFrameUpdateMs = playbackStartMs
 
@@ -398,11 +470,12 @@ class OverlayController(
 
                     MediaPlayer.Event.Playing -> {
                         mainHandler.post {
-                            if (audioEnabled) {
-                                player.setVolume(currentOverlayConfig.volume)
+                            val vol = effectiveVolume()
+                            if (audioEnabled && vol > 0) {
+                                player.setVolume(vol)
                             }
                             lastFrameUpdateMs = System.currentTimeMillis()
-                            playerStateText = "播放中"
+                            playerStateText = if (isStealthHidden) "静默守望中" else "播放中"
                             updateStatusUiInternal(buildPlayingBadge(), showLoading = false)
                             onStateChange()
                         }
@@ -449,8 +522,8 @@ class OverlayController(
             }
             player.setMedia(media)
             media.release()
-            if (audioEnabled) {
-                player.setVolume(currentOverlayConfig.volume)
+            if (audioEnabled && targetVolume > 0) {
+                player.setVolume(targetVolume)
             }
             player.play()
         } catch (e: Exception) {
@@ -465,7 +538,8 @@ class OverlayController(
         if (!isShowing || !surfaceReady || reconnectRunnable != null) return
         val now = System.currentTimeMillis()
         // 画面若超过 7 秒无任何新帧渲染（常见于前景 App 抢占硬解或推流中断），自动恢复
-        if (playerStateText == "播放中" && lastFrameUpdateMs > 0L && now - lastFrameUpdateMs >= STALL_TIMEOUT_MS) {
+        val isPlaying = playerStateText == "播放中" || playerStateText == "静默守望中"
+        if (isPlaying && lastFrameUpdateMs > 0L && now - lastFrameUpdateMs >= STALL_TIMEOUT_MS) {
             fallbackToSoftwareAndReconnect()
         }
     }
@@ -529,7 +603,8 @@ class OverlayController(
     private fun sampleMotionFrame() {
         if (!currentRoiConfig.enabled) return
         val tv = textureView ?: return
-        if (!tv.isAvailable || playerStateText != "播放中") return
+        val isPlaying = playerStateText == "播放中" || playerStateText == "静默守望中"
+        if (!tv.isAvailable || !isPlaying) return
 
         val bmp = try {
             tv.getBitmap(SAMPLE_W, SAMPLE_H)
@@ -549,6 +624,12 @@ class OverlayController(
             val camName = currentCamera?.name ?: "摄像头"
             val title = currentRoiConfig.alertTitle
             val message = "[$camName] ${currentRoiConfig.alertMessage}"
+
+            // 若开启了“仅变动才弹出”隐身守望，立刻秒弹恢复可见并按配置出声，静止后自动回隐身
+            if (currentRoiConfig.autoPopupOnMotion && stealthMonitorMode) {
+                revealFromStealthForMotion()
+            }
+
             showAlertBanner(
                 title = title,
                 message = message,
@@ -559,7 +640,75 @@ class OverlayController(
         }
     }
 
+    private fun revealFromStealthForMotion() {
+        val wasHidden = isStealthHidden
+        val prevAudioEnabled = effectiveVolume() > 0
+        isStealthHidden = false
+        val popupVol = currentRoiConfig.popupVolume.coerceIn(0, 150)
+        activeVolumeOverride = popupVol
+        playerStateText = "播放中"
+
+        if (wasHidden) {
+            applyLayoutParamsInternal()
+            applyOverlayUiInternal()
+        }
+        val newAudioEnabled = effectiveVolume() > 0
+        if (prevAudioEnabled != newAudioEnabled && surfaceReady) {
+            // 隐身期 --no-audio 切到有声播报：先立即可见画面，再无缝重连带音轨
+            currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
+        } else if (newAudioEnabled) {
+            mediaPlayer?.setVolume(effectiveVolume())
+        }
+        scheduleAutoReturnOrClose(currentRoiConfig.popupDurationSec)
+        onStateChange()
+    }
+
+    private fun scheduleAutoReturnOrClose(durationSec: Int) {
+        cancelAutoClose()
+        val task = Runnable {
+            if (!isShowing) return@Runnable
+            if (stealthMonitorMode && currentRoiConfig.autoPopupOnMotion && currentRoiConfig.enabled) {
+                returnToStealthInternal()
+            } else if (openedByAutoAlert) {
+                hide()
+            }
+        }
+        autoCloseOverlayRunnable = task
+        mainHandler.postDelayed(task, durationSec.coerceIn(3, 600) * 1000L)
+    }
+
+    private fun returnToStealthInternal() {
+        val prevAudioEnabled = effectiveVolume() > 0
+        isStealthHidden = true
+        activeVolumeOverride = null
+        playerStateText = "静默守望中"
+        applyLayoutParamsInternal()
+        applyOverlayUiInternal()
+        if (prevAudioEnabled && surfaceReady) {
+            // 退回隐身时切回 --no-audio 释放音轨，零音频打扰
+            currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
+        }
+        onStateChange()
+    }
+
     private fun buildLayoutParams(): WindowManager.LayoutParams {
+        if (isStealthHidden) {
+            return WindowManager.LayoutParams(
+                SAMPLE_W,
+                SAMPLE_H,
+                overlayWindowType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = 0
+                y = 0
+            }
+        }
+
         val (screenW, screenH) = getScreenSize()
         val cfg = currentOverlayConfig
         val width: Int
@@ -593,6 +742,7 @@ class OverlayController(
         val view = overlayView ?: return
         val params = buildLayoutParams()
         overlayParams = params
+        view.alpha = if (isStealthHidden) 0f else 1f
         try {
             windowManager.updateViewLayout(view, params)
             mediaPlayer?.getVLCVout()?.setWindowSize(params.width, params.height)
@@ -601,25 +751,31 @@ class OverlayController(
     }
 
     private fun applyOverlayUiInternal() {
+        overlayView?.alpha = if (isStealthHidden) 0f else 1f
         tvTitle?.text = currentCamera?.name ?: "摄像头"
-        bottomBar?.visibility = if (currentOverlayConfig.showBottomBar) View.VISIBLE else View.GONE
-        if (playerStateText == "播放中") {
+        bottomBar?.visibility = if (currentOverlayConfig.showBottomBar && !isStealthHidden) View.VISIBLE else View.GONE
+        if (playerStateText == "播放中" || playerStateText == "静默守望中") {
             tvStatus?.text = buildPlayingBadge()
         }
     }
 
     private fun updateStatusUiInternal(status: String, showLoading: Boolean) {
         tvStatus?.text = status
-        tvLoading?.visibility = if (showLoading) View.VISIBLE else View.GONE
+        tvLoading?.visibility = if (showLoading && !isStealthHidden) View.VISIBLE else View.GONE
         if (showLoading) {
             tvLoading?.text = "${currentCamera?.name ?: "摄像头"} · $status"
         }
     }
 
     private fun buildPlayingBadge(): String {
-        val muteTag = if (currentOverlayConfig.volume == 0) "静音" else "音量${currentOverlayConfig.volume}%"
+        val vol = effectiveVolume()
+        val muteTag = if (vol == 0) "静音" else "音量${vol}%"
         val decTag = if (currentOverlayConfig.hardwareDecode && !forceSoftwareFallback) "硬解" else "软解"
-        val roiTag = if (currentRoiConfig.enabled) " · 监测中" else ""
+        val roiTag = when {
+            stealthMonitorMode -> " · 守望"
+            currentRoiConfig.enabled -> " · 监测"
+            else -> ""
+        }
         return "$decTag · $muteTag$roiTag"
     }
 

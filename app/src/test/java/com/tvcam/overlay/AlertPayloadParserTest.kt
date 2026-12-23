@@ -23,7 +23,8 @@ class AlertPayloadParserTest {
               "autoOpenOverlay": true,
               "durationSec": 9999,
               "bannerSec": 1,
-              "sound": false
+              "sound": false,
+              "volume": 200
             }
             """.trimIndent()
         )
@@ -31,10 +32,11 @@ class AlertPayloadParserTest {
         assertEquals("小米看家助手", payload.title)
         assertEquals("检测到人形移动", payload.message)
         assertEquals("xiaomi_zoom_sd", payload.stream)
-        assertTrue(payload.autoOpenOverlay)
+        assertEquals(true, payload.autoOpenOverlay)
         assertEquals(600, payload.durationSec)
         assertEquals(2, payload.bannerSec)
         assertFalse(payload.sound)
+        assertEquals(150, payload.volume)
     }
 
     @Test
@@ -43,7 +45,9 @@ class AlertPayloadParserTest {
         assertEquals("监控报警", payload.title)
         assertEquals("收到监控报警事件", payload.message)
         assertNull(payload.stream)
-        assertFalse(payload.autoOpenOverlay)
+        assertNull(payload.autoOpenOverlay)
+        assertNull(payload.durationSec)
+        assertNull(payload.volume)
         assertTrue(payload.sound)
     }
 

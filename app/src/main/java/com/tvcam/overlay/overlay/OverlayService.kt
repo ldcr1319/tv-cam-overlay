@@ -184,7 +184,12 @@ class OverlayService : Service() {
         return Result.success(getAllCameras())
     }
 
-    fun openCameraById(cameraId: String? = null, autoCloseAfterSec: Int? = null): Result<CameraItem> {
+    fun openCameraById(
+        cameraId: String? = null,
+        autoCloseAfterSec: Int? = null,
+        stealth: Boolean = false,
+        volumeOverride: Int? = null
+    ): Result<CameraItem> {
         val cfg = configStore.get()
         val cameras = getAllCameras()
         val target = when {
@@ -205,13 +210,23 @@ class OverlayService : Service() {
             camera = target,
             overlayConfig = cfg.overlay,
             roiConfig = cfg.roi,
-            autoCloseAfterSec = autoCloseAfterSec
+            autoCloseAfterSec = autoCloseAfterSec,
+            stealth = stealth,
+            volumeOverride = volumeOverride
         )
         if (!ok) {
             return Result.failure(IllegalStateException("未授予悬浮窗权限，请按界面提示开启"))
         }
         notifyListeners()
         return Result.success(target)
+    }
+
+    fun startStealthMonitor(cameraId: String? = null): Result<CameraItem> {
+        val updated = configStore.update { cfg ->
+            cfg.copy(roi = cfg.roi.copy(enabled = true, autoPopupOnMotion = true).normalized())
+        }
+        overlayController.updateRoiConfig(updated.roi)
+        return openCameraById(cameraId = cameraId, stealth = true)
     }
 
     fun closeOverlay() {
@@ -233,6 +248,25 @@ class OverlayService : Service() {
     fun updateRoiConfig(updater: (RoiConfig) -> RoiConfig): AppConfig {
         val updated = configStore.update { it.copy(roi = updater(it.roi).normalized()) }
         overlayController.updateRoiConfig(updated.roi)
+        if (updated.roi.enabled && updated.roi.autoPopupOnMotion && !overlayController.isShowing) {
+            openCameraById(stealth = true)
+        }
+        notifyListeners()
+        return updated
+    }
+
+    fun updateWebhookSettings(
+        webhookAutoOpen: Boolean?,
+        webhookDurationSec: Int?,
+        webhookVolume: Int?
+    ): AppConfig {
+        val updated = configStore.update { cfg ->
+            cfg.copy(
+                webhookAutoOpen = webhookAutoOpen ?: cfg.webhookAutoOpen,
+                webhookDurationSec = webhookDurationSec?.coerceIn(5, 600) ?: cfg.webhookDurationSec,
+                webhookVolume = webhookVolume?.coerceIn(0, 150) ?: cfg.webhookVolume
+            )
+        }
         notifyListeners()
         return updated
     }
@@ -287,6 +321,7 @@ class OverlayService : Service() {
     }
 
     fun triggerWebhookAlert(payload: AlertPayload): Result<Unit> {
+        val cfg = configStore.get()
         recordAlert("webhook", payload.title, payload.message)
         overlayController.showAlertBanner(
             title = payload.title,
@@ -295,7 +330,10 @@ class OverlayService : Service() {
             playSound = payload.sound
         )
 
-        if (payload.autoOpenOverlay) {
+        val shouldAutoOpen = payload.autoOpenOverlay ?: cfg.webhookAutoOpen
+        if (shouldAutoOpen) {
+            val durationSec = payload.durationSec ?: cfg.webhookDurationSec
+            val popupVolume = payload.volume ?: cfg.webhookVolume
             val streamKey = payload.stream
             val openRes = if (!streamKey.isNullOrBlank() && streamKey.startsWith("rtsp://", ignoreCase = true)) {
                 val adHoc = CameraItem(
@@ -304,11 +342,22 @@ class OverlayService : Service() {
                     rtspUrl = streamKey,
                     sourceType = "custom"
                 )
-                val cfg = configStore.get()
-                val ok = overlayController.show(adHoc, cfg.overlay, cfg.roi, payload.durationSec)
+                val ok = overlayController.show(
+                    camera = adHoc,
+                    overlayConfig = cfg.overlay,
+                    roiConfig = cfg.roi,
+                    autoCloseAfterSec = durationSec,
+                    stealth = false,
+                    volumeOverride = popupVolume
+                )
                 if (ok) Result.success(adHoc) else Result.failure(IllegalStateException("无悬浮窗权限"))
             } else {
-                openCameraById(streamKey, autoCloseAfterSec = payload.durationSec)
+                openCameraById(
+                    cameraId = streamKey,
+                    autoCloseAfterSec = durationSec,
+                    stealth = false,
+                    volumeOverride = popupVolume
+                )
             }
             if (openRes.isFailure) {
                 return Result.failure(openRes.exceptionOrNull()!!)

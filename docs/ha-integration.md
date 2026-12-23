@@ -55,7 +55,8 @@ rest_command:
         "message": "{{ message | default('检测到异常动态') }}",
         "stream": "{{ stream | default('xiaomi_zoom_sd') }}",
         "autoOpenOverlay": {{ auto_open | default(true) | tojson }},
-        "durationSec": {{ duration | default(15) }},
+        "durationSec": {{ duration | default(20) }},
+        "volume": {{ volume | default(80) }},
         "bannerSec": {{ banner | default(8) }},
         "sound": {{ sound | default(true) | tojson }}
       }
@@ -99,7 +100,8 @@ action:
 | `title` | string | `"监控报警"` | 电视顶部横幅标题 |
 | `message` | string | `"收到监控报警事件"` | 电视顶部横幅详细文字 |
 | `stream` | string | 可选 | 要打开的摄像头流名（如 `xiaomi_zoom_sd`）或完整 `rtsp://` 地址；留空则使用当前选中摄像头 |
-| `autoOpenOverlay` | boolean | `false` | 若电视当前未开小窗，是否自动弹出小窗（若你本来已手动开着小窗，不会在倒计时结束后误关） |
-| `durationSec` | int | `15` | 自动弹出小窗的持续秒数（3–600） |
+| `autoOpenOverlay` | boolean | 遵循电视端默认设置（默认 `true`） | 若电视当前未开小窗，是否自动弹出小窗（若你本来已手动开着小窗，不会在倒计时结束后误关） |
+| `durationSec` | int | 遵循电视端默认设置（默认 `20`） | 自动弹出小窗的持续秒数（3–600），连续收到推送会自动续期 |
+| `volume` | int | 遵循电视端默认设置（默认 `80`） | 自动弹出小窗时的摄像头拾音音量（`0` 为静音，`1–150` 为出声，收起后自动静音） |
 | `bannerSec` | int | `8` | 顶部文字横幅停留秒数（2–60） |
 | `sound` | boolean | `true` | 是否播放柔和双音叮咚提示音 |
