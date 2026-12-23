@@ -98,6 +98,14 @@ class RoiMotionDetector {
         }
 
         val changeRatio = changedPixels.toFloat() / totalPixels.toFloat()
+
+        // 冷却期内只更新基准帧，不累计连续命中次数，防止冷却刚结束时被单帧噪点误触
+        val cooldownMs = norm.cooldownSec * 1000L
+        if (lastTriggerMs != 0L && nowMs - lastTriggerMs < cooldownMs) {
+            consecutiveHits = 0
+            return MotionCheckResult(false, changeRatio, 0, "cooldown")
+        }
+
         if (changeRatio >= ratioThreshold) {
             consecutiveHits++
         } else {
@@ -105,13 +113,9 @@ class RoiMotionDetector {
         }
 
         if (consecutiveHits >= norm.consecutiveFrames) {
-            val cooldownMs = norm.cooldownSec * 1000L
-            if (lastTriggerMs == 0L || nowMs - lastTriggerMs >= cooldownMs) {
-                lastTriggerMs = nowMs
-                consecutiveHits = 0
-                return MotionCheckResult(true, changeRatio, norm.consecutiveFrames)
-            }
-            return MotionCheckResult(false, changeRatio, consecutiveHits, "cooldown")
+            lastTriggerMs = nowMs
+            consecutiveHits = 0
+            return MotionCheckResult(true, changeRatio, norm.consecutiveFrames)
         }
 
         return MotionCheckResult(false, changeRatio, consecutiveHits)
