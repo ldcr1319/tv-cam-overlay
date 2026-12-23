@@ -60,6 +60,7 @@ data class OverlayConfig(
     val volume: Int = 0,
     val showBottomBar: Boolean = true,
     val hardwareDecode: Boolean = false,
+    val useSurfaceView: Boolean = false,
     val networkCachingMs: Int = 350
 ) {
     fun normalized(): OverlayConfig = copy(
@@ -77,6 +78,7 @@ data class OverlayConfig(
         .put("volume", volume)
         .put("showBottomBar", showBottomBar)
         .put("hardwareDecode", hardwareDecode)
+        .put("useSurfaceView", useSurfaceView)
         .put("networkCachingMs", networkCachingMs)
 
     companion object {
@@ -89,6 +91,7 @@ data class OverlayConfig(
                 volume = obj.optInt("volume", 0),
                 showBottomBar = obj.optBoolean("showBottomBar", true),
                 hardwareDecode = obj.optBoolean("hardwareDecode", false),
+                useSurfaceView = obj.optBoolean("useSurfaceView", false),
                 networkCachingMs = obj.optInt("networkCachingMs", 350)
             ).normalized()
         }

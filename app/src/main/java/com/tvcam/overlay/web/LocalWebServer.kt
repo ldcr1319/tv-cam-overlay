@@ -4,6 +4,7 @@ import com.tvcam.overlay.data.Go2RtcClient
 import com.tvcam.overlay.model.AlertPayload
 import com.tvcam.overlay.model.RoiConfig
 import com.tvcam.overlay.model.SourceMode
+import com.tvcam.overlay.motion.AlertSoundPlayer
 import com.tvcam.overlay.overlay.OverlayService
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
@@ -44,6 +45,10 @@ class LocalWebServer(
                 path == "/api/cameras/custom" && session.method == Method.DELETE -> handleDeleteCustomCamera(session)
                 path == "/api/roi" && session.method == Method.POST -> handleRoiConfig(session)
                 path == "/api/alert" && session.method == Method.POST -> handleAlertWebhook(session)
+                path == "/api/sound/test" && session.method == Method.POST -> {
+                    AlertSoundPlayer.playTestRingtone()
+                    okJson(JSONObject().put("played", true))
+                }
                 path == "/api/builtin/info" && session.method == Method.GET -> handleBuiltinInfo()
                 path == "/api/builtin/control" && session.method == Method.POST -> handleBuiltinControl(session)
                 path == "/api/builtin/config" && session.method == Method.POST -> handleBuiltinSaveConfig(session)
@@ -79,6 +84,7 @@ class LocalWebServer(
             .put("effectiveVolume", service.overlayController.effectiveVolume())
             .put("currentCamera", service.overlayController.currentCamera?.toJson() ?: JSONObject.NULL)
             .put("playerState", service.overlayController.playerStateText)
+            .put("debugInfo", service.overlayController.getDebugInfo())
             .put("hasOverlayPermission", service.overlayController.hasOverlayPermission())
             .put("webUrl", service.getWebControlUrl())
             .put("builtinGo2RtcUrl", service.getBuiltinGo2RtcWebUrl())
@@ -145,6 +151,7 @@ class LocalWebServer(
                 volume = if (body.has("volume")) body.optInt("volume", cur.volume) else cur.volume,
                 showBottomBar = if (body.has("showBottomBar")) body.optBoolean("showBottomBar", cur.showBottomBar) else cur.showBottomBar,
                 hardwareDecode = if (body.has("hardwareDecode")) body.optBoolean("hardwareDecode", cur.hardwareDecode) else cur.hardwareDecode,
+                useSurfaceView = if (body.has("useSurfaceView")) body.optBoolean("useSurfaceView", cur.useSurfaceView) else cur.useSurfaceView,
                 networkCachingMs = if (body.has("networkCachingMs")) body.optInt("networkCachingMs", cur.networkCachingMs) else cur.networkCachingMs
             )
         }

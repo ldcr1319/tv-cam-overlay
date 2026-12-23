@@ -165,7 +165,9 @@
         <button id="btnToggle" class="btn primary" onclick="toggleOverlay()">开启浮窗</button>
         <button id="btnStealth" class="btn success" onclick="startStealth()">隐身守望</button>
         <button class="btn" onclick="apiPost('/api/overlay/reconnect').then(()=>toast('已发起重连'))">重连</button>
+        <button class="btn" onclick="testSound()">测试铃声</button>
       </div>
+      <div id="debugInfoText" class="muted" style="margin-top:8px;">诊断：等待状态</div>
     </div>
 
     <div class="card">
@@ -229,6 +231,10 @@
       <div class="switch-row">
         <span>启用硬件解码（看电影时若小窗暂停请保持关闭）</span>
         <input id="chkHwDecode" type="checkbox" onchange="saveOverlay({hardwareDecode:this.checked})" />
+      </div>
+      <div class="switch-row">
+        <span>兼容渲染模式（SurfaceView，若画面透明/黑屏请开启）</span>
+        <input id="chkSurfaceView" type="checkbox" onchange="saveOverlay({useSurfaceView:this.checked})" />
       </div>
     </div>
   </section>
@@ -298,6 +304,7 @@
         <button class="btn primary" onclick="saveRoi()">保存区域设置</button>
         <button class="btn success" onclick="saveRoiAndStealth()">保存并隐身守望</button>
         <button class="btn" onclick="sendTestAlert()">测试文字</button>
+        <button class="btn" onclick="testSound()">测试铃声</button>
       </div>
     </div>
 
@@ -498,6 +505,7 @@ function renderAll() {
   document.getElementById('playerStateText').textContent = state.stealthHidden
     ? '隐身守望中（有画面变动自动弹出）'
     : (state.playerState || '未开启');
+  document.getElementById('debugInfoText').textContent = '诊断：' + (state.debugInfo || '-');
   const btnToggle = document.getElementById('btnToggle');
   btnToggle.textContent = state.overlayShowing ? '关闭浮窗' : '开启浮窗';
   btnToggle.className = 'btn ' + (state.overlayShowing ? 'danger' : 'primary');
@@ -530,6 +538,7 @@ function renderAll() {
   document.getElementById('cacheVal').textContent = ov.networkCachingMs + ' ms';
   document.getElementById('chkBottomBar').checked = !!ov.showBottomBar;
   document.getElementById('chkHwDecode').checked = !!ov.hardwareDecode;
+  document.getElementById('chkSurfaceView').checked = !!ov.useSurfaceView;
   renderStage();
 
   // ROI 配置
@@ -809,6 +818,11 @@ async function saveWebhookSettings() {
   const res = await apiPost('/api/webhook/settings', payload);
   toast(res.ok ? '推送自动弹窗设置已保存' : (res.error || '保存失败'));
   loadStatus();
+}
+
+async function testSound() {
+  const res = await apiPost('/api/sound/test');
+  toast(res.ok ? '已播放一段电视测试铃声（走媒体音量）' : (res.error || '播放失败'));
 }
 
 async function sendTestAlert() {

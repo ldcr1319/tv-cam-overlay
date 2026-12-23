@@ -13,6 +13,8 @@ import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
@@ -45,6 +47,8 @@ class OverlayController(
     private var overlayView: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var textureView: TextureView? = null
+    private var surfaceView: SurfaceView? = null
+    private var activeUsingSurfaceView = false
     private var tvLoading: TextView? = null
     private var bottomBar: View? = null
     private var tvTitle: TextView? = null
@@ -96,7 +100,19 @@ class OverlayController(
     private var forceSoftwareFallback = false
     @Volatile
     private var lastFrameUpdateMs: Long = 0L
+    @Volatile
+    private var renderedFrames: Long = 0L
+    @Volatile
+    private var lastVoutCount: Int = 0
+    @Volatile
+    private var lastVlcEvent: String = "init"
     private var playbackStartMs: Long = 0L
+
+    fun getDebugInfo(): String {
+        val render = if (activeUsingSurfaceView) "SurfaceView" else "TextureView"
+        val dec = if (currentOverlayConfig.hardwareDecode && !forceSoftwareFallback) "硬解" else "软解"
+        return "$render / $dec | vout=$lastVoutCount | frames=$renderedFrames | event=$lastVlcEvent"
+    }
 
     fun effectiveVolume(): Int {
         if (isStealthHidden) return 0
@@ -175,9 +191,12 @@ class OverlayController(
             }
 
             val newAudioEnabled = effectiveVolume() > 0
+            val wantSurface = currentOverlayConfig.useSurfaceView && !isStealthHidden
 
             if (overlayView == null) {
                 createOverlayWindow()
+            } else if (wantSurface != activeUsingSurfaceView) {
+                recreateOverlayWindowInternal()
             } else {
                 applyLayoutParamsInternal()
                 applyOverlayUiInternal()
@@ -220,6 +239,8 @@ class OverlayController(
             overlayView = null
             overlayParams = null
             textureView = null
+            surfaceView = null
+            activeUsingSurfaceView = false
             tvLoading = null
             bottomBar = null
             tvTitle = null
@@ -233,6 +254,7 @@ class OverlayController(
     fun updateOverlayConfig(overlayConfig: OverlayConfig) {
         mainHandler.post {
             val oldHw = currentOverlayConfig.hardwareDecode
+            val oldSurface = currentOverlayConfig.useSurfaceView
             val oldCache = currentOverlayConfig.networkCachingMs
             val oldAudioEnabled = effectiveVolume() > 0
             val oldVolume = currentOverlayConfig.volume
@@ -246,6 +268,12 @@ class OverlayController(
                 forceSoftwareFallback = false
             }
             if (!isShowing || overlayView == null) return@post
+
+            if (oldSurface != currentOverlayConfig.useSurfaceView && !isStealthHidden) {
+                // 切换 SurfaceView / TextureView 需要重建悬浮窗承载视图
+                recreateOverlayWindowInternal()
+                return@post
+            }
 
             applyLayoutParamsInternal()
             applyOverlayUiInternal()
@@ -370,40 +398,93 @@ class OverlayController(
         }
     }
 
+    private fun recreateOverlayWindowInternal() {
+        cancelReconnect()
+        surfaceReady = false
+        releasePlayerInternal()
+        overlayView?.let { view ->
+            try {
+                windowManager.removeViewImmediate(view)
+            } catch (_: Exception) {
+            }
+        }
+        overlayView = null
+        overlayParams = null
+        textureView = null
+        surfaceView = null
+        createOverlayWindow()
+        onStateChange()
+    }
+
     private fun createOverlayWindow() {
         val view = LayoutInflater.from(context).inflate(R.layout.overlay_camera, null)
         overlayView = view
         textureView = view.findViewById(R.id.cameraTextureView)
+        surfaceView = view.findViewById(R.id.cameraSurfaceView)
         tvLoading = view.findViewById(R.id.tvOverlayLoading)
         bottomBar = view.findViewById(R.id.layoutOverlayBottomBar)
         tvTitle = view.findViewById(R.id.tvOverlayTitle)
         tvStatus = view.findViewById(R.id.tvOverlayStatus)
 
+        // 隐身守望必须走 TextureView 才能做 ROI 截帧；普通显示时按用户渲染设置
+        activeUsingSurfaceView = currentOverlayConfig.useSurfaceView && !isStealthHidden
+
         val params = buildLayoutParams()
         overlayParams = params
         applyOverlayUiInternal()
 
-        textureView?.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                surfaceReady = true
-                currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
-            }
-
-            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-                try {
-                    mediaPlayer?.getVLCVout()?.setWindowSize(width, height)
-                } catch (_: Exception) {
+        if (activeUsingSurfaceView) {
+            textureView?.visibility = View.GONE
+            val sv = surfaceView!!
+            sv.visibility = View.VISIBLE
+            sv.setZOrderMediaOverlay(true)
+            sv.holder.setFormat(PixelFormat.OPAQUE)
+            sv.holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    surfaceReady = true
+                    currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
                 }
-            }
 
-            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                surfaceReady = false
-                releasePlayerInternal()
-                return true
-            }
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                    try {
+                        mediaPlayer?.getVLCVout()?.setWindowSize(width, height)
+                    } catch (_: Exception) {
+                    }
+                }
 
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-                lastFrameUpdateMs = System.currentTimeMillis()
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    surfaceReady = false
+                    releasePlayerInternal()
+                }
+            })
+        } else {
+            surfaceView?.visibility = View.GONE
+            val tv = textureView!!
+            tv.visibility = View.VISIBLE
+            tv.isOpaque = !isStealthHidden
+            tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+                    surfaceReady = true
+                    currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
+                }
+
+                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+                    try {
+                        mediaPlayer?.getVLCVout()?.setWindowSize(width, height)
+                    } catch (_: Exception) {
+                    }
+                }
+
+                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                    surfaceReady = false
+                    releasePlayerInternal()
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                    lastFrameUpdateMs = System.currentTimeMillis()
+                    renderedFrames++
+                }
             }
         }
 
@@ -414,36 +495,39 @@ class OverlayController(
         cancelReconnect()
         releasePlayerInternal()
 
-        val tv = textureView ?: return
-        if (!tv.isAvailable) return
+        val useSurface = activeUsingSurfaceView
+        val sv = surfaceView
+        val tv = textureView
+        if (useSurface) {
+            if (sv == null || !surfaceReady) return
+        } else {
+            if (tv == null || !tv.isAvailable) return
+        }
 
         val useHw = currentOverlayConfig.hardwareDecode && !forceSoftwareFallback
         val targetVolume = effectiveVolume()
         val audioEnabled = targetVolume > 0
         playbackStartMs = System.currentTimeMillis()
         lastFrameUpdateMs = playbackStartMs
+        renderedFrames = 0L
+        lastVoutCount = 0
+        lastVlcEvent = "starting(hw=$useHw,surface=$useSurface,audio=$audioEnabled)"
 
         playerStateText = "连接中..."
         updateStatusUiInternal("连接中...", showLoading = true)
 
         try {
+            // 注意：不要传 --codec=avcodec,all，否则会破坏 LibVLC Android 模块链导致画面透明/无帧
             val options = ArrayList<String>().apply {
                 add("--rtsp-tcp")
                 add("--network-caching=${currentOverlayConfig.networkCachingMs}")
                 add("--live-caching=${currentOverlayConfig.networkCachingMs}")
-                add("--clock-jitter=0")
-                add("--clock-synchro=0")
                 add("--no-stats")
                 if (!audioEnabled) {
-                    // 静音时不占用音频通道/焦点，避免与电视追剧 App 抢占音频导致画面暂停
                     add("--no-audio")
                 }
-                if (useHw) {
-                    add("--avcodec-hw=any")
-                } else {
-                    // 强制纯软解，彻底避开电视芯片(MT9653)硬件 MediaCodec 被前景视频 App 抢占
+                if (!useHw) {
                     add("--avcodec-hw=none")
-                    add("--codec=avcodec,all")
                 }
             }
 
@@ -453,9 +537,15 @@ class OverlayController(
             mediaPlayer = player
 
             val vout = player.getVLCVout()
-            vout.setVideoView(tv)
-            val w = tv.width.takeIf { it > 0 } ?: (overlayParams?.width ?: 480)
-            val h = tv.height.takeIf { it > 0 } ?: (overlayParams?.height ?: 270)
+            if (useSurface && sv != null) {
+                vout.setVideoView(sv)
+            } else if (tv != null) {
+                vout.setVideoView(tv)
+            }
+            val viewW = if (useSurface) sv?.width ?: 0 else tv?.width ?: 0
+            val viewH = if (useSurface) sv?.height ?: 0 else tv?.height ?: 0
+            val w = viewW.takeIf { it > 0 } ?: (overlayParams?.width ?: 480)
+            val h = viewH.takeIf { it > 0 } ?: (overlayParams?.height ?: 270)
             vout.setWindowSize(w, h)
             vout.attachViews()
 
@@ -463,13 +553,23 @@ class OverlayController(
                 when (event.type) {
                     MediaPlayer.Event.Opening -> {
                         mainHandler.post {
+                            lastVlcEvent = "Opening"
                             playerStateText = "正在打开流..."
                             updateStatusUiInternal("打开中", showLoading = true)
                         }
                     }
 
+                    MediaPlayer.Event.Vout -> {
+                        mainHandler.post {
+                            lastVoutCount = event.voutCount
+                            lastVlcEvent = "Vout(${event.voutCount})"
+                            onStateChange()
+                        }
+                    }
+
                     MediaPlayer.Event.Playing -> {
                         mainHandler.post {
+                            lastVlcEvent = "Playing"
                             val vol = effectiveVolume()
                             if (audioEnabled && vol > 0) {
                                 player.setVolume(vol)
@@ -483,8 +583,8 @@ class OverlayController(
 
                     MediaPlayer.Event.Paused -> {
                         mainHandler.post {
+                            lastVlcEvent = "Paused"
                             if (isShowing) {
-                                // 若被系统/其他视频 App 意外暂停，尝试恢复并必要时降级软解重连
                                 try {
                                     player.play()
                                 } catch (_: Exception) {
@@ -497,6 +597,7 @@ class OverlayController(
                     MediaPlayer.Event.EncounteredError,
                     MediaPlayer.Event.EndReached -> {
                         mainHandler.post {
+                            lastVlcEvent = if (event.type == MediaPlayer.Event.EncounteredError) "Error" else "EndReached"
                             if (useHw) {
                                 forceSoftwareFallback = true
                                 playerStateText = "硬解冲突，切软解重连..."
@@ -536,8 +637,9 @@ class OverlayController(
 
     private fun checkPlaybackWatchdog() {
         if (!isShowing || !surfaceReady || reconnectRunnable != null) return
+        // SurfaceView 不回调 onSurfaceTextureUpdated，因此仅对 TextureView 执行停帧超时看门狗
+        if (activeUsingSurfaceView) return
         val now = System.currentTimeMillis()
-        // 画面若超过 7 秒无任何新帧渲染（常见于前景 App 抢占硬解或推流中断），自动恢复
         val isPlaying = playerStateText == "播放中" || playerStateText == "静默守望中"
         if (isPlaying && lastFrameUpdateMs > 0L && now - lastFrameUpdateMs >= STALL_TIMEOUT_MS) {
             fallbackToSoftwareAndReconnect()
@@ -730,7 +832,7 @@ class OverlayController(
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
+            PixelFormat.OPAQUE
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = (maxX * cfg.posX).toInt()
