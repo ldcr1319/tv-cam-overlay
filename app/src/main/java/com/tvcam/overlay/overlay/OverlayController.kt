@@ -78,10 +78,15 @@ class OverlayController(
     private var currentOverlayConfig: OverlayConfig = OverlayConfig()
     private var currentRoiConfig: RoiConfig = RoiConfig()
     private var openedByAutoAlert = false
+    private var forceSoftwareFallback = false
+    @Volatile
+    private var lastFrameUpdateMs: Long = 0L
+    private var playbackStartMs: Long = 0L
 
     private val motionPollRunnable = object : Runnable {
         override fun run() {
             if (!isShowing) return
+            checkPlaybackWatchdog()
             sampleMotionFrame()
             mainHandler.postDelayed(this, MOTION_POLL_INTERVAL_MS)
         }
@@ -172,17 +177,24 @@ class OverlayController(
         mainHandler.post {
             val oldHw = currentOverlayConfig.hardwareDecode
             val oldCache = currentOverlayConfig.networkCachingMs
+            val oldAudioEnabled = currentOverlayConfig.volume > 0
             currentOverlayConfig = overlayConfig.normalized()
+            val newAudioEnabled = currentOverlayConfig.volume > 0
+            if (oldHw != currentOverlayConfig.hardwareDecode) {
+                forceSoftwareFallback = false
+            }
             if (!isShowing || overlayView == null) return@post
 
             applyLayoutParamsInternal()
             applyOverlayUiInternal()
-            mediaPlayer?.setVolume(currentOverlayConfig.volume)
 
             if (oldHw != currentOverlayConfig.hardwareDecode ||
-                oldCache != currentOverlayConfig.networkCachingMs
+                oldCache != currentOverlayConfig.networkCachingMs ||
+                oldAudioEnabled != newAudioEnabled
             ) {
                 currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
+            } else {
+                mediaPlayer?.setVolume(currentOverlayConfig.volume)
             }
             onStateChange()
         }
@@ -319,7 +331,9 @@ class OverlayController(
                 return true
             }
 
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                lastFrameUpdateMs = System.currentTimeMillis()
+            }
         }
 
         windowManager.addView(view, params)
@@ -332,6 +346,11 @@ class OverlayController(
         val tv = textureView ?: return
         if (!tv.isAvailable) return
 
+        val useHw = currentOverlayConfig.hardwareDecode && !forceSoftwareFallback
+        val audioEnabled = currentOverlayConfig.volume > 0
+        playbackStartMs = System.currentTimeMillis()
+        lastFrameUpdateMs = playbackStartMs
+
         playerStateText = "连接中..."
         updateStatusUiInternal("连接中...", showLoading = true)
 
@@ -343,7 +362,17 @@ class OverlayController(
                 add("--clock-jitter=0")
                 add("--clock-synchro=0")
                 add("--no-stats")
-                add("--avcodec-hw=${if (currentOverlayConfig.hardwareDecode) "any" else "none"}")
+                if (!audioEnabled) {
+                    // 静音时不占用音频通道/焦点，避免与电视追剧 App 抢占音频导致画面暂停
+                    add("--no-audio")
+                }
+                if (useHw) {
+                    add("--avcodec-hw=any")
+                } else {
+                    // 强制纯软解，彻底避开电视芯片(MT9653)硬件 MediaCodec 被前景视频 App 抢占
+                    add("--avcodec-hw=none")
+                    add("--codec=avcodec,all")
+                }
             }
 
             val vlc = LibVLC(context.applicationContext, options)
@@ -369,17 +398,38 @@ class OverlayController(
 
                     MediaPlayer.Event.Playing -> {
                         mainHandler.post {
-                            player.setVolume(currentOverlayConfig.volume)
+                            if (audioEnabled) {
+                                player.setVolume(currentOverlayConfig.volume)
+                            }
+                            lastFrameUpdateMs = System.currentTimeMillis()
                             playerStateText = "播放中"
                             updateStatusUiInternal(buildPlayingBadge(), showLoading = false)
                             onStateChange()
                         }
                     }
 
+                    MediaPlayer.Event.Paused -> {
+                        mainHandler.post {
+                            if (isShowing) {
+                                // 若被系统/其他视频 App 意外暂停，尝试恢复并必要时降级软解重连
+                                try {
+                                    player.play()
+                                } catch (_: Exception) {
+                                    fallbackToSoftwareAndReconnect()
+                                }
+                            }
+                        }
+                    }
+
                     MediaPlayer.Event.EncounteredError,
                     MediaPlayer.Event.EndReached -> {
                         mainHandler.post {
-                            playerStateText = "已断开，3秒后重连"
+                            if (useHw) {
+                                forceSoftwareFallback = true
+                                playerStateText = "硬解冲突，切软解重连..."
+                            } else {
+                                playerStateText = "已断开，3秒后重连"
+                            }
                             updateStatusUiInternal("重连中...", showLoading = true)
                             onStateChange()
                             scheduleReconnectInternal()
@@ -389,14 +439,19 @@ class OverlayController(
             }
 
             val media = Media(vlc, Uri.parse(rtspUrl)).apply {
-                setHWDecoderEnabled(currentOverlayConfig.hardwareDecode, false)
+                setHWDecoderEnabled(useHw, false)
                 addOption(":rtsp-tcp")
                 addOption(":network-caching=${currentOverlayConfig.networkCachingMs}")
                 addOption(":live-caching=${currentOverlayConfig.networkCachingMs}")
+                if (!audioEnabled) {
+                    addOption(":no-audio")
+                }
             }
             player.setMedia(media)
             media.release()
-            player.setVolume(currentOverlayConfig.volume)
+            if (audioEnabled) {
+                player.setVolume(currentOverlayConfig.volume)
+            }
             player.play()
         } catch (e: Exception) {
             playerStateText = "播放失败: ${e.message ?: "未知错误"}"
@@ -404,6 +459,28 @@ class OverlayController(
             scheduleReconnectInternal()
             onStateChange()
         }
+    }
+
+    private fun checkPlaybackWatchdog() {
+        if (!isShowing || !surfaceReady || reconnectRunnable != null) return
+        val now = System.currentTimeMillis()
+        // 画面若超过 7 秒无任何新帧渲染（常见于前景 App 抢占硬解或推流中断），自动恢复
+        if (playerStateText == "播放中" && lastFrameUpdateMs > 0L && now - lastFrameUpdateMs >= STALL_TIMEOUT_MS) {
+            fallbackToSoftwareAndReconnect()
+        }
+    }
+
+    private fun fallbackToSoftwareAndReconnect() {
+        if (!isShowing) return
+        if (currentOverlayConfig.hardwareDecode && !forceSoftwareFallback) {
+            forceSoftwareFallback = true
+            playerStateText = "画面停滞，切软解恢复..."
+        } else {
+            playerStateText = "画面停滞，重连中..."
+        }
+        updateStatusUiInternal("恢复中...", showLoading = true)
+        onStateChange()
+        currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
     }
 
     private fun releasePlayerInternal() {
@@ -541,8 +618,9 @@ class OverlayController(
 
     private fun buildPlayingBadge(): String {
         val muteTag = if (currentOverlayConfig.volume == 0) "静音" else "音量${currentOverlayConfig.volume}%"
+        val decTag = if (currentOverlayConfig.hardwareDecode && !forceSoftwareFallback) "硬解" else "软解"
         val roiTag = if (currentRoiConfig.enabled) " · 监测中" else ""
-        return "$muteTag$roiTag"
+        return "$decTag · $muteTag$roiTag"
     }
 
     private fun removeAlertBannerInternal() {
@@ -587,5 +665,6 @@ class OverlayController(
         private const val SAMPLE_H = 90
         private const val MOTION_POLL_INTERVAL_MS = 1000L
         private const val RECONNECT_DELAY_MS = 3500L
+        private const val STALL_TIMEOUT_MS = 7000L
     }
 }

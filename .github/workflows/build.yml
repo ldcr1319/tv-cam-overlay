@@ -13,6 +13,9 @@ on:
         required: false
         default: "v1.11.0"
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -61,8 +64,14 @@ jobs:
       - name: Rename APKs for clarity
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk dist/tv-cam-overlay-armeabi-v7a-TCL-32bit.apk
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/tv-cam-overlay-arm64-v8a-64bit.apk
+          VER="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "dist/tv-cam-overlay-${VER}-armeabi-v7a-TCL-32bit.apk"
+            cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "dist/tv-cam-overlay-${VER}-arm64-v8a-64bit.apk"
+          else
+            cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk dist/tv-cam-overlay-armeabi-v7a-TCL-32bit.apk
+            cp app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/tv-cam-overlay-arm64-v8a-64bit.apk
+          fi
           ls -lh dist/
 
       - name: Upload APK artifacts
@@ -71,3 +80,17 @@ jobs:
           name: tv-cam-overlay-apks
           path: dist/*.apk
           retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/*.apk --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/*.apk \
+              --title "看家小窗 ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

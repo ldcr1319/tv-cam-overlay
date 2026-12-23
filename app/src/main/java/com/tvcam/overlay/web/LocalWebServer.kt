@@ -279,31 +279,43 @@ class LocalWebServer(
     }
 
     private fun readJsonBody(session: IHTTPSession): JSONObject {
-        // 注意：NanoHTTPD 的 parseBody() 在请求头未带 charset 时按 US-ASCII 解码，
-        // 中文会被替换成 U+FFFD（电视上就显示成乱码方块），而且不可逆。
-        // 这里改为按 Content-Length 读原始字节、强制 UTF-8 解码，任何客户端都能正确传中文。
-        val length = session.headers["content-length"]?.trim()?.toIntOrNull() ?: -1
-        val raw = if (length > 0) {
-            val buf = ByteArray(length)
-            val input = session.inputStream
-            var off = 0
-            while (off < length) {
-                val n = input.read(buf, off, length - off)
-                if (n <= 0) break
-                off += n
-            }
-            String(buf, 0, off, Charsets.UTF_8)
-        } else if (length == 0) {
-            ""
-        } else {
-            // 没有 Content-Length（分块传输等）时的兜底
-            val files = HashMap<String, String>()
-            session.parseBody(files)
-            files["postData"].orEmpty()
+        val raw = readUtf8Body(session).trim()
+        if (raw.isEmpty()) return JSONObject()
+        return JSONObject(raw)
+    }
+
+    private fun readUtf8Body(session: IHTTPSession): String {
+        val contentLength = session.headers["content-length"]?.trim()?.toIntOrNull()
+        if (contentLength != null && contentLength > 0 && contentLength <= MAX_BODY_BYTES) {
+            return readExactUtf8(session.inputStream, contentLength)
         }
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return JSONObject()
-        return JSONObject(trimmed)
+        // 兜底：若无 content-length（如分块传输），强制补充 UTF-8 避免 NanoHTTPD 2.3.1 默认 US-ASCII 乱码
+        val ct = session.headers["content-type"]
+        if (ct == null || !ct.contains("charset", ignoreCase = true)) {
+            @Suppress("UNCHECKED_CAST")
+            (session.headers as? MutableMap<String, String>)?.put(
+                "content-type",
+                (ct ?: "application/json") + "; charset=UTF-8"
+            )
+        }
+        val files = HashMap<String, String>()
+        session.parseBody(files)
+        return files["postData"].orEmpty()
+    }
+
+    companion object {
+        private const val MAX_BODY_BYTES = 1024 * 1024
+
+        fun readExactUtf8(stream: java.io.InputStream, length: Int): String {
+            val buffer = ByteArray(length)
+            var offset = 0
+            while (offset < length) {
+                val read = stream.read(buffer, offset, length - offset)
+                if (read <= 0) break
+                offset += read
+            }
+            return String(buffer, 0, offset, Charsets.UTF_8)
+        }
     }
 
     private fun okJson(extra: JSONObject = JSONObject()): Response {

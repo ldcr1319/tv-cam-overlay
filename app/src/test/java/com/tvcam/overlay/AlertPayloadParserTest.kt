@@ -1,12 +1,14 @@
 package com.tvcam.overlay
 
 import com.tvcam.overlay.model.AlertPayload
+import com.tvcam.overlay.web.LocalWebServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 
 class AlertPayloadParserTest {
 
@@ -43,5 +45,15 @@ class AlertPayloadParserTest {
         assertNull(payload.stream)
         assertFalse(payload.autoOpenOverlay)
         assertTrue(payload.sound)
+    }
+
+    @Test
+    fun readExactUtf8_preservesChineseCharacters() {
+        val raw = """{"title":"小米看家助手 · 人形提醒","message":"客厅检测到画面变动"}"""
+        val bytes = raw.toByteArray(Charsets.UTF_8)
+        val decoded = LocalWebServer.readExactUtf8(ByteArrayInputStream(bytes), bytes.size)
+        val parsed = AlertPayload.fromJson(JSONObject(decoded))
+        assertEquals("小米看家助手 · 人形提醒", parsed.title)
+        assertEquals("客厅检测到画面变动", parsed.message)
     }
 }

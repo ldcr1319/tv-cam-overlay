@@ -47,7 +47,7 @@ rest_command:
   tv_cam_alert:
     url: "http://192.168.31.205:8088/api/alert"
     method: post
-    content_type: "application/json"
+    content_type: "application/json; charset=utf-8"
     timeout: 5
     payload: >-
       {

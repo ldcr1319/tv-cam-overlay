@@ -217,7 +217,7 @@
         <input id="chkBottomBar" type="checkbox" onchange="saveOverlay({showBottomBar:this.checked})" />
       </div>
       <div class="switch-row">
-        <span>启用硬件解码（H.265 强烈建议开启）</span>
+        <span>启用硬件解码（看电影时若小窗暂停请保持关闭）</span>
         <input id="chkHwDecode" type="checkbox" onchange="saveOverlay({hardwareDecode:this.checked})" />
       </div>
     </div>
@@ -528,7 +528,7 @@ function renderAll() {
   document.getElementById('haExampleBox').textContent =
 `# 1) 测试命令（终端可执行）
 curl -X POST "${webhookUrl}" \\
-  -H "Content-Type: application/json" \\
+  -H "Content-Type: application/json; charset=utf-8" \\
   -d '{"title":"小米看家助手","message":"客厅检测到人形","stream":"xiaomi_zoom_sd","autoOpenOverlay":true,"durationSec":15,"sound":true}'
 
 # 2) Home Assistant configuration.yaml
@@ -536,7 +536,7 @@ rest_command:
   tv_cam_alert:
     url: "${webhookUrl}"
     method: post
-    content_type: "application/json"
+    content_type: "application/json; charset=utf-8"
     payload: >
       {"title":"{{ title }}","message":"{{ message }}","stream":"{{ stream | default('') }}","autoOpenOverlay":{{ auto_open | default(true) | tojson }},"durationSec":{{ duration | default(15) }},"sound":true}`;
 }

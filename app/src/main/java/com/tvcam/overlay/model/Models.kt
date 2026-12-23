@@ -59,7 +59,7 @@ data class OverlayConfig(
     val sizePercent: Int = 26,
     val volume: Int = 0,
     val showBottomBar: Boolean = true,
-    val hardwareDecode: Boolean = true,
+    val hardwareDecode: Boolean = false,
     val networkCachingMs: Int = 350
 ) {
     fun normalized(): OverlayConfig = copy(
@@ -88,7 +88,7 @@ data class OverlayConfig(
                 sizePercent = obj.optInt("sizePercent", 26),
                 volume = obj.optInt("volume", 0),
                 showBottomBar = obj.optBoolean("showBottomBar", true),
-                hardwareDecode = obj.optBoolean("hardwareDecode", true),
+                hardwareDecode = obj.optBoolean("hardwareDecode", false),
                 networkCachingMs = obj.optInt("networkCachingMs", 350)
             ).normalized()
         }
