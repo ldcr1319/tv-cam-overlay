@@ -279,11 +279,31 @@ class LocalWebServer(
     }
 
     private fun readJsonBody(session: IHTTPSession): JSONObject {
-        val files = HashMap<String, String>()
-        session.parseBody(files)
-        val raw = files["postData"]?.trim().orEmpty()
-        if (raw.isEmpty()) return JSONObject()
-        return JSONObject(raw)
+        // 注意：NanoHTTPD 的 parseBody() 在请求头未带 charset 时按 US-ASCII 解码，
+        // 中文会被替换成 U+FFFD（电视上就显示成乱码方块），而且不可逆。
+        // 这里改为按 Content-Length 读原始字节、强制 UTF-8 解码，任何客户端都能正确传中文。
+        val length = session.headers["content-length"]?.trim()?.toIntOrNull() ?: -1
+        val raw = if (length > 0) {
+            val buf = ByteArray(length)
+            val input = session.inputStream
+            var off = 0
+            while (off < length) {
+                val n = input.read(buf, off, length - off)
+                if (n <= 0) break
+                off += n
+            }
+            String(buf, 0, off, Charsets.UTF_8)
+        } else if (length == 0) {
+            ""
+        } else {
+            // 没有 Content-Length（分块传输等）时的兜底
+            val files = HashMap<String, String>()
+            session.parseBody(files)
+            files["postData"].orEmpty()
+        }
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return JSONObject()
+        return JSONObject(trimmed)
     }
 
     private fun okJson(extra: JSONObject = JSONObject()): Response {

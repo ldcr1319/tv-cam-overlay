@@ -11,8 +11,8 @@ android {
         applicationId = "com.tvcam.overlay"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     buildTypes {
