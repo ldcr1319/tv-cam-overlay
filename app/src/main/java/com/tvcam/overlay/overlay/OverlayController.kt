@@ -10,11 +10,13 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
@@ -45,6 +47,8 @@ class OverlayController(
     private val onRoiAlert: (title: String, message: String, changeRatio: Float) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val copyThread = HandlerThread("pixel-copy-worker").apply { start() }
+    private val copyHandler = Handler(copyThread.looper)
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val motionDetector = RoiMotionDetector()
 
@@ -114,6 +118,10 @@ class OverlayController(
     private var lastVoutCount: Int = 0
     @Volatile
     private var lastVlcEvent: String = "init"
+    @Volatile
+    private var lastCopyStatus: String = "-"
+    @Volatile
+    private var motionCopyInFlight: Boolean = false
     private var playbackStartMs: Long = 0L
     private var sustainedMotionStartMs: Long = 0L
     private var lastMotionActiveMs: Long = 0L
@@ -121,8 +129,8 @@ class OverlayController(
 
     fun getDebugInfo(): String {
         val render = if (activeUsingSurfaceView) "SurfaceView" else "TextureView"
-        val dec = if (currentOverlayConfig.hardwareDecode && !forceSoftwareFallback) "硬解" else "软解"
-        return "$render / $dec | vout=$lastVoutCount | frames=$renderedFrames | event=$lastVlcEvent"
+        val dec = if (currentOverlayConfig.hardwareDecode) "硬解" else "软解"
+        return "$render / $dec | vout=$lastVoutCount | copy=$lastCopyStatus | event=$lastVlcEvent"
     }
 
     fun effectiveVolume(): Int {
@@ -216,8 +224,8 @@ class OverlayController(
                 }
             }
 
-            // 隐身守护生命周期内保持 TextureView 不重建窗口，确保触发时 0 延迟秒出画面
-            val wantSurface = currentOverlayConfig.useSurfaceView && !isStealthHidden && !stealthMonitorMode
+            // 全程保持用户所选渲染器（含隐身守望），彻底消除隐身弹出重建 SurfaceView 的 2 秒延迟
+            val wantSurface = currentOverlayConfig.useSurfaceView
 
             if (overlayView == null) {
                 createOverlayWindow()
@@ -301,7 +309,7 @@ class OverlayController(
                 return@post
             }
 
-            if (oldSurface != currentOverlayConfig.useSurfaceView && !isStealthHidden && !stealthMonitorMode) {
+            if (oldSurface != currentOverlayConfig.useSurfaceView) {
                 // 切换 SurfaceView / TextureView 需要重建悬浮窗承载视图
                 recreateOverlayWindowInternal()
                 return@post
@@ -425,7 +433,7 @@ class OverlayController(
     }
 
     /**
-     * 从正在渲染的 TextureView 抓取 JPEG 缩略图，供手机端 ROI 框选使用（零 FFmpeg）。
+     * 抓取当前视频画面 JPEG 缩略图，供手机端 ROI 框选使用（兼容 TextureView 与 SurfaceView/PixelCopy）。
      */
     fun captureSnapshotJpeg(): ByteArray? {
         if (!isShowing) return null
@@ -433,22 +441,46 @@ class OverlayController(
         var bytes: ByteArray? = null
         mainHandler.post {
             try {
-                val tv = textureView
-                if (tv != null && tv.isAvailable) {
-                    val bmp = tv.getBitmap(640, 360)
-                    if (bmp != null) {
-                        val out = ByteArrayOutputStream()
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
-                        bmp.recycle()
-                        bytes = out.toByteArray()
+                if (activeUsingSurfaceView) {
+                    val sv = surfaceView
+                    if (sv != null && sv.holder.surface.isValid && sv.width > 0 && sv.height > 0) {
+                        val bmp = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+                        PixelCopy.request(sv, bmp, { code ->
+                            try {
+                                if (code == PixelCopy.SUCCESS) {
+                                    lastCopyStatus = "ok"
+                                    val out = ByteArrayOutputStream()
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                                    bytes = out.toByteArray()
+                                } else {
+                                    lastCopyStatus = "err:$code"
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                bmp.recycle()
+                                latch.countDown()
+                            }
+                        }, copyHandler)
+                        return@post
+                    }
+                } else {
+                    val tv = textureView
+                    if (tv != null && tv.isAvailable) {
+                        val bmp = tv.getBitmap(640, 360)
+                        if (bmp != null) {
+                            lastCopyStatus = "tv_ok"
+                            val out = ByteArrayOutputStream()
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                            bmp.recycle()
+                            bytes = out.toByteArray()
+                        }
                     }
                 }
             } catch (_: Exception) {
-            } finally {
-                latch.countDown()
             }
+            latch.countDown()
         }
-        latch.await(1500, TimeUnit.MILLISECONDS)
+        latch.await(2000, TimeUnit.MILLISECONDS)
         return bytes
     }
 
@@ -457,6 +489,10 @@ class OverlayController(
         mainHandler.post {
             hideBannerRunnable?.let { mainHandler.removeCallbacks(it) }
             removeAlertBannerInternal()
+        }
+        try {
+            copyThread.quitSafely()
+        } catch (_: Exception) {
         }
     }
 
@@ -488,8 +524,8 @@ class OverlayController(
         tvTitle = view.findViewById(R.id.tvOverlayTitle)
         tvStatus = view.findViewById(R.id.tvOverlayStatus)
 
-        // 隐身守望必须走 TextureView 才能做 ROI 截帧并支持 0 延迟秒弹
-        activeUsingSurfaceView = currentOverlayConfig.useSurfaceView && !isStealthHidden && !stealthMonitorMode
+        // 始终遵循用户选择的渲染器（TCL Q10G Pro 实测需 SurfaceView + 硬解），隐身时靠移出屏幕外隐藏
+        activeUsingSurfaceView = currentOverlayConfig.useSurfaceView
 
         val params = buildLayoutParams()
         overlayParams = params
@@ -566,7 +602,7 @@ class OverlayController(
             if (tv == null || !tv.isAvailable) return
         }
 
-        val useHw = currentOverlayConfig.hardwareDecode && !forceSoftwareFallback
+        val useHw = currentOverlayConfig.hardwareDecode
         playbackStartMs = System.currentTimeMillis()
         lastFrameUpdateMs = playbackStartMs
         renderedFrames = 0L
@@ -653,12 +689,8 @@ class OverlayController(
                     MediaPlayer.Event.EndReached -> {
                         mainHandler.post {
                             lastVlcEvent = if (event.type == MediaPlayer.Event.EncounteredError) "Error" else "EndReached"
-                            if (useHw) {
-                                forceSoftwareFallback = true
-                                playerStateText = "硬解冲突，切软解重连..."
-                            } else {
-                                playerStateText = "已断开，3秒后重连"
-                            }
+                            // 不强制降级软解（TCL 上软解会变透明框），保持用户配置自动重连
+                            playerStateText = "已断开，3秒后重连"
                             updateStatusUiInternal("重连中...", showLoading = true)
                             onStateChange()
                             scheduleReconnectInternal()
@@ -698,12 +730,7 @@ class OverlayController(
 
     private fun fallbackToSoftwareAndReconnect() {
         if (!isShowing) return
-        if (currentOverlayConfig.hardwareDecode && !forceSoftwareFallback) {
-            forceSoftwareFallback = true
-            playerStateText = "画面停滞，切软解恢复..."
-        } else {
-            playerStateText = "画面停滞，重连中..."
-        }
+        playerStateText = "画面停滞，重连中..."
         updateStatusUiInternal("恢复中...", showLoading = true)
         onStateChange()
         currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
@@ -754,10 +781,42 @@ class OverlayController(
 
     private fun sampleMotionFrame() {
         if (!currentRoiConfig.enabled) return
-        val tv = textureView ?: return
         val isPlaying = playerStateText == "播放中" || playerStateText == "静默守望中"
-        if (!tv.isAvailable || !isPlaying) return
+        if (!isPlaying) return
 
+        if (activeUsingSurfaceView) {
+            if (motionCopyInFlight) return
+            val sv = surfaceView ?: return
+            if (!sv.holder.surface.isValid || sv.width <= 0 || sv.height <= 0) return
+            motionCopyInFlight = true
+            val bmp = Bitmap.createBitmap(SAMPLE_W, SAMPLE_H, Bitmap.Config.ARGB_8888)
+            try {
+                PixelCopy.request(sv, bmp, { code ->
+                    try {
+                        if (code == PixelCopy.SUCCESS) {
+                            lastCopyStatus = "ok"
+                            val argb = IntArray(SAMPLE_W * SAMPLE_H)
+                            bmp.getPixels(argb, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
+                            val gray = RoiMotionDetector.argbToGray(argb)
+                            mainHandler.post { processMotionGrayFrame(gray) }
+                        } else {
+                            lastCopyStatus = "err:$code"
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        bmp.recycle()
+                        motionCopyInFlight = false
+                    }
+                }, copyHandler)
+            } catch (_: Exception) {
+                bmp.recycle()
+                motionCopyInFlight = false
+            }
+            return
+        }
+
+        val tv = textureView ?: return
+        if (!tv.isAvailable) return
         val bmp = try {
             tv.getBitmap(SAMPLE_W, SAMPLE_H)
         } catch (_: Exception) {
@@ -767,8 +826,12 @@ class OverlayController(
         val argb = IntArray(SAMPLE_W * SAMPLE_H)
         bmp.getPixels(argb, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
         bmp.recycle()
+        lastCopyStatus = "tv_ok"
+        processMotionGrayFrame(RoiMotionDetector.argbToGray(argb))
+    }
 
-        val gray = RoiMotionDetector.argbToGray(argb)
+    private fun processMotionGrayFrame(gray: ByteArray) {
+        if (!isShowing || !currentRoiConfig.enabled) return
         val now = System.currentTimeMillis()
         val result = motionDetector.analyze(gray, SAMPLE_W, SAMPLE_H, currentRoiConfig, now)
         lastMotionRatio = result.changeRatio
@@ -877,11 +940,7 @@ class OverlayController(
         activeSizeOverridePercent = null
         activeCenterOverride = false
         playerStateText = "静默守望中"
-        if (activeUsingSurfaceView) {
-            recreateOverlayWindowInternal()
-            return
-        }
-        // 仅移出屏幕外并设 alpha=0，不重连视频流；onStateChange() 会自动令独立音轨静音并释放 AudioTrack
+        // 不重建 SurfaceView，直接移出屏幕外并 alpha=0，实现 0 延迟往返秒弹且彻底不可见
         applyLayoutParamsInternal()
         applyOverlayUiInternal()
         onStateChange()
@@ -889,10 +948,10 @@ class OverlayController(
 
     private fun buildLayoutParams(): WindowManager.LayoutParams {
         if (isStealthHidden) {
-            // 窗口级 alpha=0 + FLAG_LAYOUT_NO_LIMITS 移到屏幕外，彻底杜绝左上角露出迷你画面
+            // 移到屏幕可视区外（-1000, -1000）+ 窗口级 alpha=0，兼容 SurfaceView 且 100% 不可见
             return WindowManager.LayoutParams(
-                SAMPLE_W,
-                SAMPLE_H,
+                STEALTH_W,
+                STEALTH_H,
                 overlayWindowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -902,8 +961,8 @@ class OverlayController(
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = -SAMPLE_W * 2
-                y = -SAMPLE_H * 2
+                x = -1000
+                y = -1000
                 alpha = 0f
             }
         }
@@ -974,7 +1033,7 @@ class OverlayController(
     private fun buildPlayingBadge(): String {
         val vol = effectiveVolume()
         val muteTag = if (vol == 0) "静音" else "音量${vol}%"
-        val decTag = if (currentOverlayConfig.hardwareDecode && !forceSoftwareFallback) "硬解" else "软解"
+        val decTag = if (currentOverlayConfig.hardwareDecode) "硬解" else "软解"
         val roiTag = when {
             stealthMonitorMode -> " · 守望"
             currentRoiConfig.enabled -> " · 监测"
@@ -1023,6 +1082,8 @@ class OverlayController(
     companion object {
         private const val SAMPLE_W = 160
         private const val SAMPLE_H = 90
+        private const val STEALTH_W = 320
+        private const val STEALTH_H = 180
         private const val MOTION_POLL_INTERVAL_MS = 1000L
         private const val RECONNECT_DELAY_MS = 3500L
         private const val STALL_TIMEOUT_MS = 7000L
