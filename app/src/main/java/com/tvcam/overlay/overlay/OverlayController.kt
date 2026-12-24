@@ -160,7 +160,6 @@ class OverlayController(
         mainHandler.post {
             val wasAlreadyShowing = isShowing
             val prevCameraUrl = currentCamera?.rtspUrl
-            val prevAudioEnabled = effectiveVolume() > 0
 
             currentCamera = camera
             currentOverlayConfig = overlayConfig.normalized()
@@ -217,8 +216,8 @@ class OverlayController(
                 }
             }
 
-            val newAudioEnabled = effectiveVolume() > 0
-            val wantSurface = currentOverlayConfig.useSurfaceView && !isStealthHidden
+            // 隐身守护生命周期内保持 TextureView 不重建窗口，确保触发时 0 延迟秒出画面
+            val wantSurface = currentOverlayConfig.useSurfaceView && !isStealthHidden && !stealthMonitorMode
 
             if (overlayView == null) {
                 createOverlayWindow()
@@ -230,13 +229,10 @@ class OverlayController(
             }
 
             isShowing = true
-            val needRestartStream = !wasAlreadyShowing ||
-                prevCameraUrl != camera.rtspUrl ||
-                prevAudioEnabled != newAudioEnabled
+            // 声音已解耦到独立 RtspAudioMonitor，切换音量/弹出有声不再重连视频流！
+            val needRestartStream = !wasAlreadyShowing || prevCameraUrl != camera.rtspUrl
             if (surfaceReady && needRestartStream) {
                 startPlaybackInternal(camera.rtspUrl)
-            } else if (surfaceReady && newAudioEnabled) {
-                mediaPlayer?.setVolume(effectiveVolume())
             }
             mainHandler.removeCallbacks(motionPollRunnable)
             mainHandler.postDelayed(motionPollRunnable, MOTION_POLL_INTERVAL_MS)
@@ -287,7 +283,6 @@ class OverlayController(
             val oldHw = currentOverlayConfig.hardwareDecode
             val oldSurface = currentOverlayConfig.useSurfaceView
             val oldCache = currentOverlayConfig.networkCachingMs
-            val oldAudioEnabled = effectiveVolume() > 0
             val oldVolume = currentOverlayConfig.volume
             val oldSize = currentOverlayConfig.sizePercent
             currentOverlayConfig = overlayConfig.normalized()
@@ -298,13 +293,15 @@ class OverlayController(
                 activeSizeOverridePercent = null
                 activeCenterOverride = false
             }
-            val newAudioEnabled = effectiveVolume() > 0
             if (oldHw != currentOverlayConfig.hardwareDecode) {
                 forceSoftwareFallback = false
             }
-            if (!isShowing || overlayView == null) return@post
+            if (!isShowing || overlayView == null) {
+                onStateChange()
+                return@post
+            }
 
-            if (oldSurface != currentOverlayConfig.useSurfaceView && !isStealthHidden) {
+            if (oldSurface != currentOverlayConfig.useSurfaceView && !isStealthHidden && !stealthMonitorMode) {
                 // 切换 SurfaceView / TextureView 需要重建悬浮窗承载视图
                 recreateOverlayWindowInternal()
                 return@post
@@ -313,13 +310,11 @@ class OverlayController(
             applyLayoutParamsInternal()
             applyOverlayUiInternal()
 
+            // 声音由独立音频管线控制，调音量不再重连视频
             if (oldHw != currentOverlayConfig.hardwareDecode ||
-                oldCache != currentOverlayConfig.networkCachingMs ||
-                oldAudioEnabled != newAudioEnabled
+                oldCache != currentOverlayConfig.networkCachingMs
             ) {
                 currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
-            } else if (newAudioEnabled) {
-                mediaPlayer?.setVolume(effectiveVolume())
             }
             onStateChange()
         }
@@ -493,8 +488,8 @@ class OverlayController(
         tvTitle = view.findViewById(R.id.tvOverlayTitle)
         tvStatus = view.findViewById(R.id.tvOverlayStatus)
 
-        // 隐身守望必须走 TextureView 才能做 ROI 截帧；普通显示时按用户渲染设置
-        activeUsingSurfaceView = currentOverlayConfig.useSurfaceView && !isStealthHidden
+        // 隐身守望必须走 TextureView 才能做 ROI 截帧并支持 0 延迟秒弹
+        activeUsingSurfaceView = currentOverlayConfig.useSurfaceView && !isStealthHidden && !stealthMonitorMode
 
         val params = buildLayoutParams()
         overlayParams = params
@@ -572,27 +567,24 @@ class OverlayController(
         }
 
         val useHw = currentOverlayConfig.hardwareDecode && !forceSoftwareFallback
-        val targetVolume = effectiveVolume()
-        val audioEnabled = targetVolume > 0
         playbackStartMs = System.currentTimeMillis()
         lastFrameUpdateMs = playbackStartMs
         renderedFrames = 0L
         lastVoutCount = 0
-        lastVlcEvent = "starting(hw=$useHw,surface=$useSurface,audio=$audioEnabled)"
+        lastVlcEvent = "starting(hw=$useHw,surface=$useSurface,videoOnly=true)"
 
         playerStateText = "连接中..."
         updateStatusUiInternal("连接中...", showLoading = true)
 
         try {
-            // 注意：不要传 --codec=avcodec,all，否则会破坏 LibVLC Android 模块链导致画面透明/无帧
+            // LibVLC 始终仅播纯视频（--no-audio），声音由独立 RtspAudioMonitor + AudioTrack 输出：
+            // 1) 隐身弹出/调音量 0 延迟零重连；2) 彻底不与追剧 App 抢占音频焦点
             val options = ArrayList<String>().apply {
                 add("--rtsp-tcp")
                 add("--network-caching=${currentOverlayConfig.networkCachingMs}")
                 add("--live-caching=${currentOverlayConfig.networkCachingMs}")
                 add("--no-stats")
-                if (!audioEnabled) {
-                    add("--no-audio")
-                }
+                add("--no-audio")
                 if (!useHw) {
                     add("--avcodec-hw=none")
                 }
@@ -637,10 +629,6 @@ class OverlayController(
                     MediaPlayer.Event.Playing -> {
                         mainHandler.post {
                             lastVlcEvent = "Playing"
-                            val vol = effectiveVolume()
-                            if (audioEnabled && vol > 0) {
-                                player.setVolume(vol)
-                            }
                             lastFrameUpdateMs = System.currentTimeMillis()
                             playerStateText = if (isStealthHidden) "静默守望中" else "播放中"
                             updateStatusUiInternal(buildPlayingBadge(), showLoading = false)
@@ -684,15 +672,10 @@ class OverlayController(
                 addOption(":rtsp-tcp")
                 addOption(":network-caching=${currentOverlayConfig.networkCachingMs}")
                 addOption(":live-caching=${currentOverlayConfig.networkCachingMs}")
-                if (!audioEnabled) {
-                    addOption(":no-audio")
-                }
+                addOption(":no-audio")
             }
             player.setMedia(media)
             media.release()
-            if (audioEnabled && targetVolume > 0) {
-                player.setVolume(targetVolume)
-            }
             player.play()
         } catch (e: Exception) {
             playerStateText = "播放失败: ${e.message ?: "未知错误"}"
@@ -844,22 +827,16 @@ class OverlayController(
 
     private fun revealFromStealthForMotion() {
         val wasHidden = isStealthHidden
-        val prevAudioEnabled = effectiveVolume() > 0
         isStealthHidden = false
         val popupVol = currentRoiConfig.popupVolume.coerceIn(0, 150)
         activeVolumeOverride = popupVol
         playerStateText = "播放中"
 
+        // 视频流全程未断开、无需重连：直接把窗口移回屏幕可见位置并 alpha=1，0 延迟秒出画面！
+        // 声音通过 onStateChange() 触发独立 AudioTrack 同步出声。
         if (wasHidden) {
             applyLayoutParamsInternal()
             applyOverlayUiInternal()
-        }
-        val newAudioEnabled = effectiveVolume() > 0
-        if (prevAudioEnabled != newAudioEnabled && surfaceReady) {
-            // 隐身期 --no-audio 切到有声播报：先立即可见画面，再无缝重连带音轨
-            currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
-        } else if (newAudioEnabled) {
-            mediaPlayer?.setVolume(effectiveVolume())
         }
         scheduleAutoReturnOrClose(currentRoiConfig.popupDurationSec)
         onStateChange()
@@ -883,18 +860,11 @@ class OverlayController(
         cancelAutoClose()
         val task = Runnable {
             if (!isShowing || isStealthHidden) return@Runnable
-            val prevAudio = effectiveVolume() > 0
             activeSizeOverridePercent = null
             activeCenterOverride = false
             activeVolumeOverride = null
             applyLayoutParamsInternal()
             applyOverlayUiInternal()
-            val newAudio = effectiveVolume() > 0
-            if (prevAudio != newAudio && surfaceReady) {
-                currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
-            } else if (newAudio) {
-                mediaPlayer?.setVolume(effectiveVolume())
-            }
             onStateChange()
         }
         autoCloseOverlayRunnable = task
@@ -902,23 +872,18 @@ class OverlayController(
     }
 
     private fun returnToStealthInternal() {
-        val prevAudioEnabled = effectiveVolume() > 0
         isStealthHidden = true
         activeVolumeOverride = null
         activeSizeOverridePercent = null
         activeCenterOverride = false
         playerStateText = "静默守望中"
         if (activeUsingSurfaceView) {
-            // SurfaceView 不支持透明隐藏且不能抓帧，退回隐身时重建为全透明屏幕外 TextureView
             recreateOverlayWindowInternal()
             return
         }
+        // 仅移出屏幕外并设 alpha=0，不重连视频流；onStateChange() 会自动令独立音轨静音并释放 AudioTrack
         applyLayoutParamsInternal()
         applyOverlayUiInternal()
-        if (prevAudioEnabled && surfaceReady) {
-            // 退回隐身时切回 --no-audio 释放音轨，零音频打扰
-            currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
-        }
         onStateChange()
     }
 

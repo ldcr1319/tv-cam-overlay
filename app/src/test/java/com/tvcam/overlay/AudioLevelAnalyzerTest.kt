@@ -72,4 +72,17 @@ class AudioLevelAnalyzerTest {
         // 冷却期内（25s）不再重复触发持续联动
         assertFalse(analyzer.feedLevel(75, cfg, nowMs = 12000L).sustainedTriggered)
     }
+
+    @Test
+    fun applyVolumePcm16Le_scalesAndClampsWithoutOverflow() {
+        val src = buildSinePcm16Le(160, 0.8)
+        val muted = AudioLevelAnalyzer.applyVolumePcm16Le(src, 0)
+        assertEquals(0, AudioLevelAnalyzer.pcm16LeToLevel(muted))
+
+        val same = AudioLevelAnalyzer.applyVolumePcm16Le(src, 100)
+        assertTrue(src.contentEquals(same))
+
+        val boosted = AudioLevelAnalyzer.applyVolumePcm16Le(src, 150)
+        assertTrue(AudioLevelAnalyzer.pcm16LeToLevel(boosted) >= AudioLevelAnalyzer.pcm16LeToLevel(src))
+    }
 }

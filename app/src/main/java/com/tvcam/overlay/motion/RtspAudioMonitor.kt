@@ -1,5 +1,8 @@
 package com.tvcam.overlay.motion
 
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.util.Base64
@@ -14,9 +17,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 轻量级纯本地 RTSP 音频监测器：
- * 仅 SETUP RTSP 流中的 audio track（不拉取视频帧），原生解码 Opus / PCMA / PCMU / AAC 为 PCM，
- * 实时计算声音响度（0..100）并识别娃叫声与持续发声事件。
+ * 轻量级纯本地 RTSP 音频管线：
+ * 1. 仅 SETUP RTSP 流中的 audio track（不拉取视频帧），原生解码 Opus / PCMA / PCMU / AAC 为 16-bit PCM；
+ * 2. 开启声音监控时：实时计算响度（0..100）并识别娃叫声与持续发声；
+ * 3. 当 playbackVolumePercent > 0 时：直接通过 AudioTrack 流式输出声音（零重连、不中断视频画面，且不抢占电视音频焦点）。
  */
 class RtspAudioMonitor(
     private val configProvider: () -> AudioMonitorConfig,
@@ -33,6 +37,13 @@ class RtspAudioMonitor(
     private var workerThread: Thread? = null
     @Volatile
     private var activeSocket: Socket? = null
+
+    /**
+     * 实时摄像头声音播放音量（0=静音不占音轨，1..150=流式出声）。
+     * 随时可无锁修改，下一帧（~20ms）即刻生效，不重连视频也不重连音频！
+     */
+    @Volatile
+    var playbackVolumePercent: Int = 0
 
     @Volatile
     var currentLevel: Int = 0
@@ -84,7 +95,7 @@ class RtspAudioMonitor(
                 currentLevel = 0
                 analyzer.reset()
                 try {
-                    Thread.sleep(3500)
+                    Thread.sleep(3000)
                 } catch (_: InterruptedException) {
                     break
                 }
@@ -101,6 +112,8 @@ class RtspAudioMonitor(
         val aacConfigHex: String?
     )
 
+    private class PcmOutputMeta(var sampleRate: Int, var channels: Int)
+
     private fun streamAudioOnce(rtspUrl: String) {
         val uri = URI.create(rtspUrl)
         val host = uri.host ?: throw IllegalArgumentException("无效 RTSP 主机")
@@ -113,6 +126,66 @@ class RtspAudioMonitor(
         val socket = Socket()
         activeSocket = socket
         var codec: MediaCodec? = null
+        var audioTrack: AudioTrack? = null
+        var trackSampleRate = 0
+        var trackChannels = 0
+
+        fun releaseAudioTrack() {
+            val t = audioTrack ?: return
+            audioTrack = null
+            trackSampleRate = 0
+            trackChannels = 0
+            try {
+                t.pause()
+                t.flush()
+                t.stop()
+                t.release()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun writeToAudioTrack(pcm: ByteArray, sampleRate: Int, channels: Int, volumePercent: Int) {
+            if (volumePercent <= 0) {
+                releaseAudioTrack()
+                return
+            }
+            val safeRate = sampleRate.coerceIn(8000, 48000)
+            val safeCh = if (channels >= 2) 2 else 1
+            if (audioTrack == null || trackSampleRate != safeRate || trackChannels != safeCh) {
+                releaseAudioTrack()
+                val chMask = if (safeCh == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+                val minBuf = AudioTrack.getMinBufferSize(safeRate, chMask, AudioFormat.ENCODING_PCM_16BIT)
+                    .coerceAtLeast(4096)
+                audioTrack = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(safeRate)
+                            .setChannelMask(chMask)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build().apply {
+                        play()
+                    }
+                trackSampleRate = safeRate
+                trackChannels = safeCh
+            }
+            val scaled = AudioLevelAnalyzer.applyVolumePcm16Le(pcm, volumePercent)
+            try {
+                audioTrack?.write(scaled, 0, scaled.size)
+            } catch (_: Exception) {
+                releaseAudioTrack()
+            }
+        }
+
         try {
             socket.connect(InetSocketAddress(host, port), 5000)
             socket.soTimeout = 10000
@@ -147,7 +220,11 @@ class RtspAudioMonitor(
             }
 
             codec = createMediaCodecIfNeeded(track)
-            statusText = "监测中 (${track.codec} ${track.sampleRate / 1000}kHz)"
+            val outMeta = PcmOutputMeta(
+                sampleRate = if (track.codec == "OPUS") 48000 else track.sampleRate,
+                channels = track.channels
+            )
+            statusText = "运行中 (${track.codec} ${outMeta.sampleRate / 1000}kHz)"
 
             val pcmWindow = ByteArrayOutputStream(8192)
             var lastEmitMs = System.currentTimeMillis()
@@ -160,6 +237,12 @@ class RtspAudioMonitor(
                 if (now - lastKeepAliveMs >= 25_000L && !sessionId.isNullOrEmpty()) {
                     lastKeepAliveMs = now
                     writeKeepAliveOptions(output, cleanUrl, cseq++, sessionId, authHeader)
+                }
+
+                // 若当前已切回静音，立刻释放 AudioTrack 归还音频通路
+                val vol = playbackVolumePercent
+                if (vol <= 0 && audioTrack != null) {
+                    releaseAudioTrack()
                 }
 
                 val b = input.read()
@@ -180,14 +263,14 @@ class RtspAudioMonitor(
                     val pcmChunk = when (track.codec) {
                         "PCMA" -> AudioLevelAnalyzer.decodePcmaToPcm16Le(frame, payloadOffset, payloadLen)
                         "PCMU" -> AudioLevelAnalyzer.decodePcmuToPcm16Le(frame, payloadOffset, payloadLen)
-                        "OPUS" -> decodeWithMediaCodec(codec, frame, payloadOffset, payloadLen, ptsUs, bufferInfo).also {
+                        "OPUS" -> decodeWithMediaCodec(codec, frame, payloadOffset, payloadLen, ptsUs, bufferInfo, outMeta).also {
                             ptsUs += 20_000L
                         }
                         "AAC" -> {
                             val aacOffset = stripAacAuHeader(frame, payloadOffset, payloadLen)
                             val aacLen = frame.size - aacOffset
                             if (aacLen > 0) {
-                                decodeWithMediaCodec(codec, frame, aacOffset, aacLen, ptsUs, bufferInfo).also {
+                                decodeWithMediaCodec(codec, frame, aacOffset, aacLen, ptsUs, bufferInfo, outMeta).also {
                                     ptsUs += 21_333L
                                 }
                             } else {
@@ -198,23 +281,39 @@ class RtspAudioMonitor(
                     }
 
                     if (pcmChunk.isNotEmpty()) {
-                        pcmWindow.write(pcmChunk)
-                    }
+                        // 实时出声（若 playbackVolumePercent > 0），约 20ms 级延迟，无需重连视频
+                        val playVol = playbackVolumePercent
+                        if (playVol > 0) {
+                            writeToAudioTrack(pcmChunk, outMeta.sampleRate, outMeta.channels, playVol)
+                        } else if (audioTrack != null) {
+                            releaseAudioTrack()
+                        }
 
-                    val ts = System.currentTimeMillis()
-                    if (ts - lastEmitMs >= 200L && pcmWindow.size() >= 320) {
-                        val pcmBytes = pcmWindow.toByteArray()
-                        pcmWindow.reset()
-                        lastEmitMs = ts
-
-                        val level = AudioLevelAnalyzer.pcm16LeToLevel(pcmBytes)
-                        currentLevel = level
+                        // 若启用了声音监测，累计窗口算响度
                         val cfg = configProvider()
-                        val decision = analyzer.feedLevel(level, cfg, ts)
-                        if (decision.sustainedTriggered) {
-                            onSustainedSound(level, (decision.activeDurationMs / 1000L).toInt().coerceAtLeast(cfg.sustainedSec))
-                        } else if (decision.soundDetected) {
-                            onSoundAlert(level)
+                        if (cfg.enabled) {
+                            pcmWindow.write(pcmChunk)
+                            val ts = System.currentTimeMillis()
+                            if (ts - lastEmitMs >= 200L && pcmWindow.size() >= 320) {
+                                val pcmBytes = pcmWindow.toByteArray()
+                                pcmWindow.reset()
+                                lastEmitMs = ts
+
+                                val level = AudioLevelAnalyzer.pcm16LeToLevel(pcmBytes)
+                                currentLevel = level
+                                val decision = analyzer.feedLevel(level, cfg, ts)
+                                if (decision.sustainedTriggered) {
+                                    onSustainedSound(
+                                        level,
+                                        (decision.activeDurationMs / 1000L).toInt().coerceAtLeast(cfg.sustainedSec)
+                                    )
+                                } else if (decision.soundDetected) {
+                                    onSoundAlert(level)
+                                }
+                            }
+                        } else {
+                            currentLevel = 0
+                            pcmWindow.reset()
                         }
                     }
                 } else if (b == 'R'.code) {
@@ -222,6 +321,7 @@ class RtspAudioMonitor(
                 }
             }
         } finally {
+            releaseAudioTrack()
             try {
                 codec?.stop()
                 codec?.release()
@@ -272,7 +372,8 @@ class RtspAudioMonitor(
         offset: Int,
         length: Int,
         ptsUs: Long,
-        info: MediaCodec.BufferInfo
+        info: MediaCodec.BufferInfo,
+        outMeta: PcmOutputMeta
     ): ByteArray {
         if (codec == null) return ByteArray(0)
         val inIdx = codec.dequeueInputBuffer(5000)
@@ -286,16 +387,26 @@ class RtspAudioMonitor(
         }
         val outStream = ByteArrayOutputStream()
         var outIdx = codec.dequeueOutputBuffer(info, 2000)
-        while (outIdx >= 0) {
-            val outBuf = codec.getOutputBuffer(outIdx)
-            if (outBuf != null && info.size > 0) {
-                outBuf.position(info.offset)
-                outBuf.limit(info.offset + info.size)
-                val chunk = ByteArray(info.size)
-                outBuf.get(chunk)
-                outStream.write(chunk)
+        while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+            if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                val fmt = codec.outputFormat
+                if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                    outMeta.sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                }
+                if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                    outMeta.channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                }
+            } else {
+                val outBuf = codec.getOutputBuffer(outIdx)
+                if (outBuf != null && info.size > 0) {
+                    outBuf.position(info.offset)
+                    outBuf.limit(info.offset + info.size)
+                    val chunk = ByteArray(info.size)
+                    outBuf.get(chunk)
+                    outStream.write(chunk)
+                }
+                codec.releaseOutputBuffer(outIdx, false)
             }
-            codec.releaseOutputBuffer(outIdx, false)
             outIdx = codec.dequeueOutputBuffer(info, 0)
         }
         return outStream.toByteArray()

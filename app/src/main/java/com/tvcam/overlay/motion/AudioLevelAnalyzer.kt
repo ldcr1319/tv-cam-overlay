@@ -104,6 +104,28 @@ class AudioLevelAnalyzer {
         }
 
         /**
+         * 对 16-bit LE PCM 按百分比（0..150）调节音量，带防溢出削波保护。
+         */
+        fun applyVolumePcm16Le(pcm: ByteArray, volumePercent: Int): ByteArray {
+            val pct = volumePercent.coerceIn(0, 150)
+            if (pct == 100) return pcm
+            val out = ByteArray(pcm.size)
+            if (pct == 0) return out
+            val gain = pct / 100.0
+            var i = 0
+            while (i + 1 < pcm.size) {
+                val lo = pcm[i].toInt() and 0xFF
+                val hi = pcm[i + 1].toInt()
+                val sample = (hi shl 8) or lo
+                val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                out[i] = (scaled and 0xFF).toByte()
+                out[i + 1] = ((scaled ushr 8) and 0xFF).toByte()
+                i += 2
+            }
+            return out
+        }
+
+        /**
          * 解码 G.711 A-law (PCMA) 为 16-bit LE PCM。
          */
         fun decodePcmaToPcm16Le(data: ByteArray, offset: Int, length: Int): ByteArray {

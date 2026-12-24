@@ -68,7 +68,10 @@ class OverlayService : Service() {
         builtinGo2Rtc = BuiltinGo2RtcManager(this)
         overlayController = OverlayController(
             context = this,
-            onStateChange = { notifyListeners() },
+            onStateChange = {
+                syncAudioMonitorState()
+                notifyListeners()
+            },
             onRoiAlert = { title, message, _ ->
                 recordAlert("roi", title, message)
             }
@@ -276,8 +279,18 @@ class OverlayService : Service() {
     }
 
     fun syncAudioMonitorState(preferredCamera: CameraItem? = null) {
+        if (!::audioMonitor.isInitialized) return
         val cfg = configStore.get()
-        if (!cfg.audioMonitor.enabled) {
+        val needMonitor = cfg.audioMonitor.enabled
+        val visibleVol = if (overlayController.isShowing && !overlayController.isStealthHidden) {
+            overlayController.effectiveVolume()
+        } else {
+            0
+        }
+        val needPlayback = visibleVol > 0
+        audioMonitor.playbackVolumePercent = visibleVol
+
+        if (!needMonitor && !needPlayback) {
             audioMonitor.stop()
             return
         }
@@ -310,13 +323,6 @@ class OverlayService : Service() {
         }
         val title = if (isTest) "持续叫声联动测试" else "${audioCfg.alertTitle}（持续${durationSec}秒）"
         recordAlert("audio", title, targetMsg)
-        overlayController.showAlertBanner(
-            title = title,
-            message = targetMsg,
-            bannerSec = 8,
-            playSound = audioCfg.soundEnabled,
-            bgColorHex = cfg.alertBannerBgColor
-        )
         if (audioCfg.zoomOnSustained || audioCfg.autoPopupOnSound) {
             openCameraById(
                 autoCloseAfterSec = audioCfg.popupDurationSec,
@@ -326,6 +332,13 @@ class OverlayService : Service() {
                 centerOverride = zoomPct != null
             )
         }
+        overlayController.showAlertBanner(
+            title = title,
+            message = targetMsg,
+            bannerSec = 8,
+            playSound = audioCfg.soundEnabled,
+            bgColorHex = cfg.alertBannerBgColor
+        )
         notifyListeners()
         return targetMsg
     }
@@ -335,13 +348,6 @@ class OverlayService : Service() {
         val audioCfg = cfg.audioMonitor
         val msg = "${audioCfg.alertMessage}（响度 $level / 阈值 ${audioCfg.threshold}）"
         recordAlert("audio", audioCfg.alertTitle, msg)
-        overlayController.showAlertBanner(
-            title = audioCfg.alertTitle,
-            message = msg,
-            bannerSec = 6,
-            playSound = audioCfg.soundEnabled,
-            bgColorHex = cfg.alertBannerBgColor
-        )
         if (audioCfg.autoPopupOnSound) {
             openCameraById(
                 autoCloseAfterSec = audioCfg.popupDurationSec,
@@ -349,6 +355,13 @@ class OverlayService : Service() {
                 volumeOverride = audioCfg.popupVolume
             )
         }
+        overlayController.showAlertBanner(
+            title = audioCfg.alertTitle,
+            message = msg,
+            bannerSec = 6,
+            playSound = audioCfg.soundEnabled,
+            bgColorHex = cfg.alertBannerBgColor
+        )
         notifyListeners()
     }
 
@@ -366,6 +379,7 @@ class OverlayService : Service() {
 
     fun closeOverlay() {
         overlayController.hide()
+        syncAudioMonitorState()
         val cfg = configStore.get()
         if (cfg.sourceMode == SourceMode.BUILTIN_GO2RTC && cfg.builtinAutoStopOnClose) {
             ioExecutor.execute { builtinGo2Rtc.stop() }
