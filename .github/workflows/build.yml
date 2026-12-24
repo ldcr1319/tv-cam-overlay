@@ -91,6 +91,6 @@ jobs:
             gh release upload "${GITHUB_REF_NAME}" dist/*.apk --clobber
           else
             gh release create "${GITHUB_REF_NAME}" dist/*.apk \
-              --title "看家小窗 ${GITHUB_REF_NAME}" \
+              --title "电视小窗 ${GITHUB_REF_NAME}" \
               --generate-notes
           fi

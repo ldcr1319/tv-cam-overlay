@@ -1,62 +1,83 @@
-# 看家小窗 (TV Cam Overlay)
+# 电视小窗 (TV Cam Overlay)
 
-专为 **非小米 Android TV（已针对 TCL Q10G Pro / 雷鸟等 MT9653 电视优化）** 打造的局域网摄像头悬浮窗监控应用，原生适配 **小米智能摄像机 4 变焦版（`xiaomi.camera.083ac1`，H.265 + Opus）** 及所有 `go2rtc` / RTSP 摄像头。
+在非小米 Android TV 上边看电视边用悬浮窗查看局域网摄像头的自研工具，基于 `go2rtc` + `LibVLC` + 手机局域网 Web 控制台，纯局域网运行，无第三方云端中转。
 
-## 核心特性
+## 兼容与实测说明
 
-- **双模式运行（随切随用）**
-  - **模式 A（推荐）：外部 NAS / 局域网 `go2rtc`** —— 填 NAS 地址自动发现全部流，电视零拉流服务开销。
-  - **模式 B：电视内置 `go2rtc`** —— GitHub Actions 自动编译并内置 `go2rtc`（已修复 Android DNS 与 CA 证书路径问题），脱离 NAS 也能直接登录米家查看摄像头。
-  - 支持直接添加任意自定义 `rtsp://` 地址。
-- **零转码硬解悬浮窗**：基于 **LibVLC + `TextureView` + 硬件解码**，直接播放小米摄像头原生的 `HEVC (H.265) + Opus`，不触发 FFmpeg 转码，且不影响底层追剧 App 遥控操作。
-- **手机扫码局域网遥控**：微信或手机浏览器扫电视二维码打开控制台，支持九宫格 / 自由拖动定位、尺寸百分比滑块、音量/静音、底栏开关、切换清晰度。
-- **端侧 ROI 区域画面变动文字报警 + 柔和提示音**：手机直接截帧手绘警戒框，电视端按 1 FPS 做轻量灰度帧差检测（含光照突变防误报与冷却时间），触发时弹出电视顶部文字横幅 + 双音叮咚提示音。
-- **Home Assistant / 小米看家助手联动**：内置 `POST /api/alert` Webhook，配合 HA 官方 `ha_xiaomi_home` 集成实现人形/移动/宝宝哭声触发电视弹窗报警并定时自动弹出小窗。
+- **当前已实测设备**：
+  - 电视：**TCL Q10G Pro**
+  - 摄像头：**小米智能摄像机 4 变焦版（`xiaomi.camera.083ac1`）**
+- **理论支持范围**：
+  - **电视**：理论上 **TCL / 雷鸟** 同系 Android TV 均可支持（其他 Android TV / 盒子只要支持悬浮窗权限理论上也可用）。
+  - **摄像头**：只要支持 **`go2rtc`**（米家、ONVIF、TP-Link、涂鸦、石头、Wyze、Ring 等）或提供标准 **`RTSP`** 视频流地址的摄像头，理论上都没有问题。
 
 ---
 
-## 一、零本地环境编译 APK（GitHub Actions）
+## 目前支持的功能
 
-无需在电脑安装 Android Studio 或 SDK：
+### 1. 悬浮窗播放与三态控制
+- **三态一键切换**：`显示窗口`（常驻可见）/ `隐身守护`（屏幕完全透明且移出可视区外，后台监测）/ `关闭`。
+- **边追剧边监控**：悬浮窗叠加在其他影视 App 上方，不抢遥控器焦点；支持软解 / 硬解切换、`TextureView` / `SurfaceView` 兼容渲染切换、断线自动重连、以及实时播放诊断信息展示。
+- **开机自启**：可选电视开机自启后台服务，无需每次手动打开 App 即可响应手机遥控或 Home Assistant 弹窗。
 
-1. 在 GitHub 创建一个新仓库（建议私有仓库）。
-2. 将本目录推送到仓库的 `main` 分支：
-   ```bash
-   cd tv-cam-overlay
-   git init
-   git branch -M main
-   git add .
-   git commit -m "init tv-cam-overlay"
-   git remote add origin https://github.com/<你的用户名>/<你的仓库名>.git
-   git push -u origin main
-   ```
-3. 打开仓库的 **Actions** 页面，等待 `Build Android TV APK` 工作流跑完（约 3~5 分钟）。
-4. 在工作流底部的 **Artifacts** 下载 `tv-cam-overlay-apks.zip`，解压后得到两个 APK：
-   - `tv-cam-overlay-armeabi-v7a-TCL-32bit.apk` —— **TCL Q10G Pro 首选安装这个**（MT9653 国产固件用户态通常为 32 位）
-   - `tv-cam-overlay-arm64-v8a-64bit.apk` —— 64 位 Android TV / 盒子使用
+### 2. 双模式数据源（随切随用）
+- **模式 A（推荐）：外部 NAS / 局域网 `go2rtc`** —— 填入 NAS 的 `go2rtc` 地址自动读取全部流列表，电视零拉流后台开销，且可与 Home Assistant 共享同一路流。
+- **模式 B：电视内置 `go2rtc`** —— 构建时自动交叉编译 `go2rtc` 打入 APK（已修复 Android DNS 与 CA 证书路径），无需 NAS 也可独立运行，支持直接打开内置米家登录向导、在线编辑 `go2rtc.yaml` 和查看日志。
+- **自定义 RTSP**：支持直接手动添加任意 `rtsp://` 摄像头地址。
+
+### 3. 手机扫码局域网遥控（免装手机 App）
+- 微信或手机浏览器扫描电视二维码即可控制，提供 **黑夜 / 白天** 两套可配置主题。
+- **主页极简高频控制**：
+  - 窗口位置：模拟电视屏（仅捏住小窗本体才拖动，滑空白处正常滚屏）+ 九宫格一键定位。
+  - 浮窗尺寸：15%–100%（含常用快捷档位 + `−`/`+` 步进微调 + 轨道防误触滑块）。
+  - 音量控制：摄像头实时拾音开关、快捷档位与 `0%–150%` 增益调节（静音时自动 `--no-audio` 不占音频通道）。
+  - 底部状态栏显示开关、动作监控与声音监控一键开关、最下方摄像头 / 码流快速切换。
+- **设置页集中收纳**：外观与横幅颜色、声音监控、动作监控、HA 联动、解码与系统兼容、数据源管理全部归类在「设置」Tab。
+
+### 4. 动作监控（ROI 区域画面变动）
+- 手机直接截取电视当前画面并手绘框选警戒区域（ROI），电视端按 1 FPS 做轻量灰度帧差检测（内置光照突变/红外切换防误报、灵敏度、连续防抖帧数、冷却时间）。
+- 支持平时 **隐身守护**，区域内有变动时自动弹出小窗 + 按配置音量出声 + 弹出文字横幅与提示音，恢复静止超时后自动退回隐身。
+
+### 5. 声音 / 宝宝叫声监控（实验性 · 纯本地）
+- 直接从 RTSP 仅拉取纯音频轨道（不拉视频帧，低开销），原生解码 `Opus` / `PCMA` / `PCMU` / `AAC` 计算实时声音响度（`0–100`），不依赖小米云端看家助手识别。
+- 设置页提供 **实时响度条** 辅助校准阈值；检测到叫声可自动弹小窗 + 文字提醒 + 提示音。
+- **实验性持续叫声联动**：持续检测到声音超过设定秒数（默认 5 秒，容忍短暂换气间隙）可：
+  - **自动暂停电视播放**（使用纯暂停指令并检测播放状态；若电视原本已手动暂停则跳过，绝不误恢复播放）；
+  - **自动居中放大摄像头窗口**（默认放大至 80%，可调 40%–100%），安静超时后自动恢复原尺寸/隐身状态。
+
+### 6. Home Assistant / 小米看家助手联动与自定义横幅提醒
+- 内置局域网 Webhook：`POST http://<电视IP>:8088/api/alert`，可对接 Home Assistant（如官方 `ha_xiaomi_home` 看家助手事件）实现推送自动弹小窗、自动出声、连续推送续期、以及主动触发暂停电视。
+- **自定义推送文字横幅背景色**：支持 8 种预设色块 + 自由取色器 + 不透明度调节（浅色底自动切深色文字），Webhook 也可单次传入 `bgColor` 覆盖。
+- **提示音与一键测试**：走电视媒体音量通道（不抢占追剧音频焦点），内置「测试铃声」「测试文字效果」「测试暂停电视」「模拟持续 5s 联动」快捷测试入口。
 
 ---
 
-## 二、TCL Q10G Pro 安装与悬浮窗授权
+## 一、获取 APK（GitHub Releases 直接下载）
 
-1. **安装 APK**：通过 U 盘、TCL「多屏互动」App 推送，或 ADB 命令安装：
+- 直接到本仓库 **Releases** 页面下载最新安装包（采用固定签名，升级时直接覆盖安装即可，不丢配置）：
+  - `tv-cam-overlay-vX.Y.Z-armeabi-v7a-TCL-32bit.apk` —— **TCL Q10G Pro / 雷鸟首选**（32 位用户态系统）
+  - `tv-cam-overlay-vX.Y.Z-arm64-v8a-64bit.apk` —— 64 位 Android TV / 盒子使用
+- 如需自行构建，直接 Fork 仓库并触发 Actions（`.github/workflows/build.yml`），零本地 Android 环境依赖。
+
+---
+
+## 二、TCL 电视安装与悬浮窗授权
+
+1. **安装 APK**：通过 U 盘、TCL「多屏互动」推送，或局域网无线 ADB 安装：
    ```bash
    adb connect <电视IP>:5555
-   adb install tv-cam-overlay-armeabi-v7a-TCL-32bit.apk
+   adb install -r tv-cam-overlay-vX.Y.Z-armeabi-v7a-TCL-32bit.apk
    ```
-2. **开启悬浮窗权限（最关键一步）**：
-   - 打开电视上的「看家小窗」，若显示悬浮窗未授权，先按遥控器点击「尝试打开悬浮窗权限设置」。
-   - 如果 TCL 系统隐藏了该设置页（无反应或空白），在电脑执行一次 ADB 授权限即可永久生效：
+2. **开启悬浮窗权限（仅首次需要，重启永久有效）**：
+   - 先在电视上打开「电视小窗」点「尝试打开悬浮窗权限设置」；
+   - 若 TCL 固件隐藏了系统入口，用无线 ADB 执行一次授权即可：
      ```bash
-     adb connect <电视IP>:5555
      adb shell appops set com.tvcam.overlay SYSTEM_ALERT_WINDOW allow
      ```
 3. **手机扫码配置**：用微信或浏览器扫电视左侧二维码（或访问 `http://<电视IP>:8088`）。
 
 ---
 
-## 三、NAS `go2rtc` 与 Home Assistant 看家助手联动
+## 三、NAS `go2rtc` 与 Home Assistant 对接文档
 
-详见完整配置文档：[docs/ha-integration.md](docs/ha-integration.md)，包含：
-- 小米智能摄像机 4 变焦版（`xiaomi.camera.083ac1`）标清小窗 + 高清放大双流 `go2rtc.yaml` 模板；
-- Home Assistant `rest_command` 与官方 `ha_xiaomi_home` 看家助手人形/移动/哭声自动弹窗自动化 YAML。
+详见 [docs/ha-integration.md](docs/ha-integration.md)，包含小米智能摄像机 4 变焦版（`xiaomi.camera.083ac1`）标清/高清双流 `go2rtc.yaml` 模板及 Home Assistant 自动化完整示例。

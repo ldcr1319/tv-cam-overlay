@@ -152,7 +152,7 @@ class MainActivity : AppCompatActivity() {
             val svc = OverlayService.instance ?: return@setOnClickListener
             svc.triggerWebhookAlert(
                 AlertPayload(
-                    title = "看家小窗测试报警",
+                    title = "电视小窗测试报警",
                     message = "文字横幅与提示音正常，可随时联动小米看家助手与画面区域变动检测",
                     autoOpenOverlay = false,
                     bannerSec = 5,

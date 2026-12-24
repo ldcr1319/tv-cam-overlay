@@ -1,4 +1,4 @@
-# TV Cam Overlay（看家小窗自研版）项目计划书
+# 电视小窗 (TV Cam Overlay) 项目计划书
 
 > 目标设备：TCL Q10G Pro（MT9653，Android TV 定制系统，用户态多为 32 位 `armeabi-v7a`）  
 > 目标摄像头：小米智能摄像机 4 变焦版（`xiaomi.camera.083ac1`，协议 `cs2+tcp`，编码 `HEVC/H.265 + Opus`），兼容其他米家/ONVIF/RTSP 摄像头  
