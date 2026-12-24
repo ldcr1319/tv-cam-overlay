@@ -33,15 +33,17 @@ class AudioLevelAnalyzer {
             return AudioTriggerDecision(level, false, false, 0L)
         }
 
+        // 无论当前帧是否有声，只要距上一次高于阈值已超过允许的换气间隙，就重置持续计时
+        if (activeStartMs != 0L && nowMs - lastAboveMs > BREATH_GAP_TOLERANCE_MS) {
+            activeStartMs = 0L
+        }
+
         val above = level >= norm.threshold
         if (above) {
             if (activeStartMs == 0L) {
                 activeStartMs = nowMs
             }
             lastAboveMs = nowMs
-        } else if (activeStartMs != 0L && nowMs - lastAboveMs > BREATH_GAP_TOLERANCE_MS) {
-            // 允许最多 1.5 秒短暂换气停顿，超过则重置持续计时
-            activeStartMs = 0L
         }
 
         val durationMs = if (activeStartMs != 0L) (nowMs - activeStartMs).coerceAtLeast(0L) else 0L

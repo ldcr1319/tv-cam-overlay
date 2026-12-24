@@ -60,9 +60,10 @@ class AudioLevelAnalyzerTest {
         assertTrue(d1.soundDetected)
         assertFalse(d1.sustainedTriggered)
 
-        // 中间换气停顿 1 秒（<= 1.5s），持续计时不重置
-        assertFalse(analyzer.feedLevel(15, cfg, nowMs = 7000L).sustainedTriggered)
-        assertFalse(analyzer.feedLevel(66, cfg, nowMs = 7800L).sustainedTriggered)
+        // 中间换气停顿 1.4 秒（<= 1.5s），持续计时不重置
+        assertFalse(analyzer.feedLevel(15, cfg, nowMs = 6400L).sustainedTriggered)
+        assertFalse(analyzer.feedLevel(66, cfg, nowMs = 7100L).sustainedTriggered)
+        assertFalse(analyzer.feedLevel(70, cfg, nowMs = 8500L).sustainedTriggered)
 
         // 到第 5 秒（nowMs = 10000L -> duration = 5000ms）触发持续叫声联动（暂停电视 + 放大80%）
         val dSustained = analyzer.feedLevel(72, cfg, nowMs = 10000L)
