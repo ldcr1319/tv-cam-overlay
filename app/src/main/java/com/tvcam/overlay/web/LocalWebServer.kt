@@ -2,6 +2,7 @@ package com.tvcam.overlay.web
 
 import com.tvcam.overlay.data.Go2RtcClient
 import com.tvcam.overlay.model.AlertPayload
+import com.tvcam.overlay.model.AudioMonitorConfig
 import com.tvcam.overlay.model.RoiConfig
 import com.tvcam.overlay.model.SourceMode
 import com.tvcam.overlay.motion.AlertSoundPlayer
@@ -45,6 +46,16 @@ class LocalWebServer(
                 path == "/api/cameras/custom" && session.method == Method.POST -> handleAddCustomCamera(session)
                 path == "/api/cameras/custom" && session.method == Method.DELETE -> handleDeleteCustomCamera(session)
                 path == "/api/roi" && session.method == Method.POST -> handleRoiConfig(session)
+                path == "/api/audio-monitor" && session.method == Method.POST -> handleAudioMonitorConfig(session)
+                path == "/api/audio-monitor/test-sustained" && session.method == Method.POST -> {
+                    val cfg = service.configStore.get().audioMonitor
+                    val msg = service.triggerSustainedSoundAction(
+                        level = (cfg.threshold + 15).coerceAtMost(95),
+                        durationSec = cfg.sustainedSec,
+                        isTest = true
+                    )
+                    okJson(JSONObject().put("message", msg))
+                }
                 path == "/api/alert" && session.method == Method.POST -> handleAlertWebhook(session)
                 path == "/api/sound/test" && session.method == Method.POST -> {
                     AlertSoundPlayer.playTestRingtone()
@@ -97,6 +108,9 @@ class LocalWebServer(
             .put("builtinRunning", service.builtinGo2Rtc.isRunning())
             .put("lastSyncError", service.lastSyncError ?: JSONObject.NULL)
             .put("lastMotionRatio", service.overlayController.lastMotionRatio.toDouble())
+            .put("audioLevel", service.audioMonitor.currentLevel)
+            .put("audioMonitorStatus", service.audioMonitor.statusText)
+            .put("audioMonitorRunning", service.audioMonitor.isRunning())
             .put("alerts", alerts)
 
         return okJson(data)
@@ -243,6 +257,28 @@ class LocalWebServer(
             )
         }
         return okJson(JSONObject().put("roi", updated.roi.toJson()))
+    }
+
+    private fun handleAudioMonitorConfig(session: IHTTPSession): Response {
+        val body = readJsonBody(session)
+        val updated = service.updateAudioMonitorConfig { cur ->
+            AudioMonitorConfig(
+                enabled = if (body.has("enabled")) body.optBoolean("enabled", cur.enabled) else cur.enabled,
+                threshold = if (body.has("threshold")) body.optInt("threshold", cur.threshold) else cur.threshold,
+                autoPopupOnSound = if (body.has("autoPopupOnSound")) body.optBoolean("autoPopupOnSound", cur.autoPopupOnSound) else cur.autoPopupOnSound,
+                popupDurationSec = if (body.has("popupDurationSec")) body.optInt("popupDurationSec", cur.popupDurationSec) else cur.popupDurationSec,
+                popupVolume = if (body.has("popupVolume")) body.optInt("popupVolume", cur.popupVolume) else cur.popupVolume,
+                cooldownSec = if (body.has("cooldownSec")) body.optInt("cooldownSec", cur.cooldownSec) else cur.cooldownSec,
+                alertTitle = if (body.has("alertTitle")) body.optString("alertTitle", cur.alertTitle) else cur.alertTitle,
+                alertMessage = if (body.has("alertMessage")) body.optString("alertMessage", cur.alertMessage) else cur.alertMessage,
+                soundEnabled = if (body.has("soundEnabled")) body.optBoolean("soundEnabled", cur.soundEnabled) else cur.soundEnabled,
+                sustainedSec = if (body.has("sustainedSec")) body.optInt("sustainedSec", cur.sustainedSec) else cur.sustainedSec,
+                pauseTvOnSustained = if (body.has("pauseTvOnSustained")) body.optBoolean("pauseTvOnSustained", cur.pauseTvOnSustained) else cur.pauseTvOnSustained,
+                zoomOnSustained = if (body.has("zoomOnSustained")) body.optBoolean("zoomOnSustained", cur.zoomOnSustained) else cur.zoomOnSustained,
+                zoomSizePercent = if (body.has("zoomSizePercent")) body.optInt("zoomSizePercent", cur.zoomSizePercent) else cur.zoomSizePercent
+            )
+        }
+        return okJson(JSONObject().put("audioMonitor", updated.audioMonitor.toJson()))
     }
 
     private fun handleAlertWebhook(session: IHTTPSession): Response {

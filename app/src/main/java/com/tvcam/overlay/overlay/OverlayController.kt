@@ -103,6 +103,8 @@ class OverlayController(
     var defaultBannerBgColor: String = AppConfig.DEFAULT_ALERT_BG_COLOR
     private var openedByAutoAlert = false
     private var activeVolumeOverride: Int? = null
+    private var activeSizeOverridePercent: Int? = null
+    private var activeCenterOverride: Boolean = false
     private var forceSoftwareFallback = false
     @Volatile
     private var lastFrameUpdateMs: Long = 0L
@@ -145,7 +147,9 @@ class OverlayController(
         roiConfig: RoiConfig,
         autoCloseAfterSec: Int? = null,
         stealth: Boolean = false,
-        volumeOverride: Int? = null
+        volumeOverride: Int? = null,
+        sizeOverridePercent: Int? = null,
+        centerOverride: Boolean = false
     ): Boolean {
         if (!hasOverlayPermission()) {
             playerStateText = "缺少悬浮窗权限"
@@ -168,34 +172,48 @@ class OverlayController(
             cancelAutoClose()
             when {
                 stealth -> {
-                    // 进入隐身守望：平时透明隐藏且静音，有画面变动/推送才弹出
+                    // 进入隐身守望：移出屏幕外 + 窗口级全透明 + 静音，有画面变动/声音才弹出
                     stealthMonitorMode = true
                     isStealthHidden = true
                     openedByAutoAlert = false
                     activeVolumeOverride = null
+                    activeSizeOverridePercent = null
+                    activeCenterOverride = false
                 }
 
                 autoCloseAfterSec != null -> {
-                    // 推送/事件自动弹出：若原本关闭则定时关闭；若原本隐身守望则定时退回隐身；若用户手动开着则不误关
+                    // 推送/动作/声音自动弹出：
+                    // - 若原本关闭：定时关闭
+                    // - 若原本隐身守望：定时退回彻底不可见的隐身
+                    // - 若原本手动开着：若带了临时放大/音量覆盖，到期仅恢复原尺寸音量，不误关窗口
                     val wasVisibleManual = wasAlreadyShowing && !isStealthHidden && !openedByAutoAlert && !stealthMonitorMode
                     isStealthHidden = false
                     if (volumeOverride != null) {
                         activeVolumeOverride = volumeOverride.coerceIn(0, 150)
+                    }
+                    if (sizeOverridePercent != null) {
+                        activeSizeOverridePercent = sizeOverridePercent.coerceIn(40, 100)
+                        activeCenterOverride = centerOverride
                     }
                     if (!wasVisibleManual) {
                         if (!stealthMonitorMode) {
                             openedByAutoAlert = true
                         }
                         scheduleAutoReturnOrClose(autoCloseAfterSec)
+                    } else if (sizeOverridePercent != null || volumeOverride != null) {
+                        // 手动开着的小窗遇到“娃叫5秒放大80%”：到期只恢复原始小窗尺寸与音量，保持常驻不关
+                        scheduleRestoreManualOverrides(autoCloseAfterSec)
                     }
                 }
 
                 else -> {
-                    // 用户手动常驻开启
+                    // 用户主动点「正常显示」：无论当前是关闭还是隐身守护，直接切为可见常驻小窗
                     stealthMonitorMode = false
                     isStealthHidden = false
                     openedByAutoAlert = false
                     activeVolumeOverride = null
+                    activeSizeOverridePercent = null
+                    activeCenterOverride = false
                 }
             }
 
@@ -236,6 +254,8 @@ class OverlayController(
             stealthMonitorMode = false
             isStealthHidden = false
             activeVolumeOverride = null
+            activeSizeOverridePercent = null
+            activeCenterOverride = false
             isShowing = false
             surfaceReady = false
             releasePlayerInternal()
@@ -269,10 +289,14 @@ class OverlayController(
             val oldCache = currentOverlayConfig.networkCachingMs
             val oldAudioEnabled = effectiveVolume() > 0
             val oldVolume = currentOverlayConfig.volume
+            val oldSize = currentOverlayConfig.sizePercent
             currentOverlayConfig = overlayConfig.normalized()
             if (oldVolume != currentOverlayConfig.volume) {
-                // 用户手动调了音量时，以手动设置为准
                 activeVolumeOverride = null
+            }
+            if (oldSize != currentOverlayConfig.sizePercent) {
+                activeSizeOverridePercent = null
+                activeCenterOverride = false
             }
             val newAudioEnabled = effectiveVolume() > 0
             if (oldHw != currentOverlayConfig.hardwareDecode) {
@@ -855,11 +879,40 @@ class OverlayController(
         mainHandler.postDelayed(task, durationSec.coerceIn(3, 600) * 1000L)
     }
 
+    private fun scheduleRestoreManualOverrides(durationSec: Int) {
+        cancelAutoClose()
+        val task = Runnable {
+            if (!isShowing || isStealthHidden) return@Runnable
+            val prevAudio = effectiveVolume() > 0
+            activeSizeOverridePercent = null
+            activeCenterOverride = false
+            activeVolumeOverride = null
+            applyLayoutParamsInternal()
+            applyOverlayUiInternal()
+            val newAudio = effectiveVolume() > 0
+            if (prevAudio != newAudio && surfaceReady) {
+                currentCamera?.let { startPlaybackInternal(it.rtspUrl) }
+            } else if (newAudio) {
+                mediaPlayer?.setVolume(effectiveVolume())
+            }
+            onStateChange()
+        }
+        autoCloseOverlayRunnable = task
+        mainHandler.postDelayed(task, durationSec.coerceIn(3, 600) * 1000L)
+    }
+
     private fun returnToStealthInternal() {
         val prevAudioEnabled = effectiveVolume() > 0
         isStealthHidden = true
         activeVolumeOverride = null
+        activeSizeOverridePercent = null
+        activeCenterOverride = false
         playerStateText = "静默守望中"
+        if (activeUsingSurfaceView) {
+            // SurfaceView 不支持透明隐藏且不能抓帧，退回隐身时重建为全透明屏幕外 TextureView
+            recreateOverlayWindowInternal()
+            return
+        }
         applyLayoutParamsInternal()
         applyOverlayUiInternal()
         if (prevAudioEnabled && surfaceReady) {
@@ -871,6 +924,7 @@ class OverlayController(
 
     private fun buildLayoutParams(): WindowManager.LayoutParams {
         if (isStealthHidden) {
+            // 窗口级 alpha=0 + FLAG_LAYOUT_NO_LIMITS 移到屏幕外，彻底杜绝左上角露出迷你画面
             return WindowManager.LayoutParams(
                 SAMPLE_W,
                 SAMPLE_H,
@@ -878,28 +932,33 @@ class OverlayController(
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = 0
-                y = 0
+                x = -SAMPLE_W * 2
+                y = -SAMPLE_H * 2
+                alpha = 0f
             }
         }
 
         val (screenW, screenH) = getScreenSize()
         val cfg = currentOverlayConfig
+        val effectiveSizePct = activeSizeOverridePercent ?: cfg.sizePercent
         val width: Int
         val height: Int
-        if (cfg.sizePercent >= 100) {
+        if (effectiveSizePct >= 100) {
             width = screenW
             height = screenH
         } else {
-            width = (screenW * cfg.sizePercent / 100f).toInt().coerceAtLeast(240)
+            width = (screenW * effectiveSizePct / 100f).toInt().coerceAtLeast(240)
             height = (width * 9f / 16f).toInt().coerceAtMost(screenH)
         }
         val maxX = (screenW - width).coerceAtLeast(0)
         val maxY = (screenH - height).coerceAtLeast(0)
+        val effectivePosX = if (activeCenterOverride) 0.5f else cfg.posX
+        val effectivePosY = if (activeCenterOverride) 0.5f else cfg.posY
 
         return WindowManager.LayoutParams(
             width,
@@ -911,8 +970,9 @@ class OverlayController(
             PixelFormat.OPAQUE
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (maxX * cfg.posX).toInt()
-            y = (maxY * cfg.posY).toInt()
+            x = (maxX * effectivePosX).toInt()
+            y = (maxY * effectivePosY).toInt()
+            alpha = 1f
         }
     }
 
@@ -921,6 +981,7 @@ class OverlayController(
         val params = buildLayoutParams()
         overlayParams = params
         view.alpha = if (isStealthHidden) 0f else 1f
+        textureView?.isOpaque = !isStealthHidden
         try {
             windowManager.updateViewLayout(view, params)
             mediaPlayer?.getVLCVout()?.setWindowSize(params.width, params.height)

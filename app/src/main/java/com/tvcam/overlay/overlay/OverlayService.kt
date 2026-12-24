@@ -20,11 +20,13 @@ import com.tvcam.overlay.go2rtc.BuiltinGo2RtcManager
 import com.tvcam.overlay.model.AlertPayload
 import com.tvcam.overlay.model.AlertRecord
 import com.tvcam.overlay.model.AppConfig
+import com.tvcam.overlay.model.AudioMonitorConfig
 import com.tvcam.overlay.model.CameraItem
 import com.tvcam.overlay.model.CustomCamera
 import com.tvcam.overlay.model.OverlayConfig
 import com.tvcam.overlay.model.RoiConfig
 import com.tvcam.overlay.model.SourceMode
+import com.tvcam.overlay.motion.RtspAudioMonitor
 import com.tvcam.overlay.ui.MainActivity
 import com.tvcam.overlay.util.NetworkUtils
 import com.tvcam.overlay.util.TvPlaybackPauser
@@ -40,6 +42,8 @@ class OverlayService : Service() {
     lateinit var builtinGo2Rtc: BuiltinGo2RtcManager
         private set
     lateinit var overlayController: OverlayController
+        private set
+    lateinit var audioMonitor: RtspAudioMonitor
         private set
 
     private var webServer: LocalWebServer? = null
@@ -71,6 +75,11 @@ class OverlayService : Service() {
         ).apply {
             defaultBannerBgColor = configStore.get().alertBannerBgColor
         }
+        audioMonitor = RtspAudioMonitor(
+            configProvider = { configStore.get().audioMonitor },
+            onSoundAlert = { level -> handleSoundAlert(level) },
+            onSustainedSound = { level, sec -> handleSustainedSound(level, sec) }
+        )
 
         startForegroundNotification()
         startWebServer(configStore.get().webPort)
@@ -80,9 +89,13 @@ class OverlayService : Service() {
                 builtinGo2Rtc.start()
                 builtinGo2Rtc.waitUntilHealthy()
                 refreshCamerasSync()
+                syncAudioMonitorState()
             }
         } else {
-            ioExecutor.execute { refreshCamerasSync() }
+            ioExecutor.execute {
+                refreshCamerasSync()
+                syncAudioMonitorState()
+            }
         }
     }
 
@@ -96,6 +109,7 @@ class OverlayService : Service() {
             webServer?.stop()
         } catch (_: Exception) {
         }
+        audioMonitor.stop()
         overlayController.releaseAll()
         builtinGo2Rtc.stop()
         ioExecutor.shutdownNow()
@@ -182,6 +196,9 @@ class OverlayService : Service() {
         if (result.isSuccess) {
             cachedGo2RtcCameras = result.getOrDefault(emptyList())
             lastSyncError = null
+            if (cfg.audioMonitor.enabled && !audioMonitor.isRunning()) {
+                syncAudioMonitorState()
+            }
         } else {
             cachedGo2RtcCameras = emptyList()
             lastSyncError = result.exceptionOrNull()?.message ?: "无法连接 go2rtc"
@@ -194,7 +211,9 @@ class OverlayService : Service() {
         cameraId: String? = null,
         autoCloseAfterSec: Int? = null,
         stealth: Boolean = false,
-        volumeOverride: Int? = null
+        volumeOverride: Int? = null,
+        sizeOverridePercent: Int? = null,
+        centerOverride: Boolean = false
     ): Result<CameraItem> {
         val cfg = configStore.get()
         val cameras = getAllCameras()
@@ -218,21 +237,131 @@ class OverlayService : Service() {
             roiConfig = cfg.roi,
             autoCloseAfterSec = autoCloseAfterSec,
             stealth = stealth,
-            volumeOverride = volumeOverride
+            volumeOverride = volumeOverride,
+            sizeOverridePercent = sizeOverridePercent,
+            centerOverride = centerOverride
         )
         if (!ok) {
             return Result.failure(IllegalStateException("未授予悬浮窗权限，请按界面提示开启"))
         }
+        syncAudioMonitorState(target)
         notifyListeners()
         return Result.success(target)
     }
 
     fun startStealthMonitor(cameraId: String? = null): Result<CameraItem> {
-        val updated = configStore.update { cfg ->
-            cfg.copy(roi = cfg.roi.copy(enabled = true, autoPopupOnMotion = true).normalized())
+        val cfg = configStore.get()
+        // 如果动作监控和声音监控都还没开，点隐身守护时自动帮用户开启“动作监控 + 隐身弹出”
+        if (!cfg.roi.enabled && !cfg.audioMonitor.enabled) {
+            val updated = configStore.update {
+                it.copy(roi = it.roi.copy(enabled = true, autoPopupOnMotion = true).normalized())
+            }
+            overlayController.updateRoiConfig(updated.roi)
+        } else if (cfg.roi.enabled && !cfg.roi.autoPopupOnMotion) {
+            val updated = configStore.update {
+                it.copy(roi = it.roi.copy(autoPopupOnMotion = true).normalized())
+            }
+            overlayController.updateRoiConfig(updated.roi)
         }
-        overlayController.updateRoiConfig(updated.roi)
-        return openCameraById(cameraId = cameraId, stealth = true)
+        val res = openCameraById(cameraId = cameraId, stealth = true)
+        syncAudioMonitorState()
+        return res
+    }
+
+    fun updateAudioMonitorConfig(updater: (AudioMonitorConfig) -> AudioMonitorConfig): AppConfig {
+        val updated = configStore.update { it.copy(audioMonitor = updater(it.audioMonitor).normalized()) }
+        syncAudioMonitorState()
+        notifyListeners()
+        return updated
+    }
+
+    fun syncAudioMonitorState(preferredCamera: CameraItem? = null) {
+        val cfg = configStore.get()
+        if (!cfg.audioMonitor.enabled) {
+            audioMonitor.stop()
+            return
+        }
+        val target = preferredCamera
+            ?: overlayController.currentCamera
+            ?: resolveActiveCamera(cfg)
+        if (target != null) {
+            audioMonitor.start(target.rtspUrl)
+        } else {
+            audioMonitor.stop()
+        }
+    }
+
+    fun triggerSustainedSoundAction(level: Int, durationSec: Int, isTest: Boolean = false): String {
+        val cfg = configStore.get()
+        val audioCfg = cfg.audioMonitor
+        val pauseMsg = if (audioCfg.pauseTvOnSustained) {
+            val pauseRes = pauseTvPlayback()
+            if (pauseRes.attempted) "已自动暂停电视" else "电视原已暂停(未重复操作)"
+        } else {
+            "未启用暂停电视"
+        }
+
+        val zoomPct = if (audioCfg.zoomOnSustained) audioCfg.zoomSizePercent else null
+        val targetMsg = buildString {
+            append(if (isTest) "[测试] " else "")
+            append("声音持续达 ${durationSec} 秒（响度 $level），")
+            if (zoomPct != null) append("已放大窗口至 ${zoomPct}% · ")
+            append(pauseMsg)
+        }
+        val title = if (isTest) "持续叫声联动测试" else "${audioCfg.alertTitle}（持续${durationSec}秒）"
+        recordAlert("audio", title, targetMsg)
+        overlayController.showAlertBanner(
+            title = title,
+            message = targetMsg,
+            bannerSec = 8,
+            playSound = audioCfg.soundEnabled,
+            bgColorHex = cfg.alertBannerBgColor
+        )
+        if (audioCfg.zoomOnSustained || audioCfg.autoPopupOnSound) {
+            openCameraById(
+                autoCloseAfterSec = audioCfg.popupDurationSec,
+                stealth = false,
+                volumeOverride = audioCfg.popupVolume,
+                sizeOverridePercent = zoomPct,
+                centerOverride = zoomPct != null
+            )
+        }
+        notifyListeners()
+        return targetMsg
+    }
+
+    private fun handleSoundAlert(level: Int) {
+        val cfg = configStore.get()
+        val audioCfg = cfg.audioMonitor
+        val msg = "${audioCfg.alertMessage}（响度 $level / 阈值 ${audioCfg.threshold}）"
+        recordAlert("audio", audioCfg.alertTitle, msg)
+        overlayController.showAlertBanner(
+            title = audioCfg.alertTitle,
+            message = msg,
+            bannerSec = 6,
+            playSound = audioCfg.soundEnabled,
+            bgColorHex = cfg.alertBannerBgColor
+        )
+        if (audioCfg.autoPopupOnSound) {
+            openCameraById(
+                autoCloseAfterSec = audioCfg.popupDurationSec,
+                stealth = false,
+                volumeOverride = audioCfg.popupVolume
+            )
+        }
+        notifyListeners()
+    }
+
+    private fun handleSustainedSound(level: Int, durationSec: Int) {
+        triggerSustainedSoundAction(level, durationSec, isTest = false)
+    }
+
+    private fun resolveActiveCamera(cfg: AppConfig): CameraItem? {
+        val cameras = getAllCameras()
+        return when {
+            cfg.activeCameraId.isNotBlank() -> findCameraMatch(cameras, cfg.activeCameraId) ?: cameras.firstOrNull()
+            else -> cameras.firstOrNull()
+        }
     }
 
     fun closeOverlay() {

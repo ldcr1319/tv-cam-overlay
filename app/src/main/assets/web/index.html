@@ -252,6 +252,13 @@
     border-left: 3px solid var(--red);
   }
 
+  .meter-track {
+    position: relative; width: 100%; height: 12px; border-radius: 999px;
+    background: var(--input-bg); border: 1px solid var(--border); overflow: hidden; margin: 6px 0 8px;
+  }
+  .meter-fill { height: 100%; width: 0%; background: var(--green); transition: width 0.2s, background-color 0.2s; }
+  .meter-thresh { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--red); }
+
   nav.tabs {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
     background: var(--header-bg); backdrop-filter: blur(10px);
@@ -289,16 +296,21 @@
       <div class="muted">TCL 电视如隐藏授权入口，请执行一次 ADB：<br/><code>adb shell appops set com.tvcam.overlay SYSTEM_ALERT_WINDOW allow</code></div>
     </div>
 
-    <!-- 快捷开关 -->
+    <!-- 三态直选 + 动作/声音监控快捷开关 -->
     <div class="card">
       <div class="card-title">
-        <span>浮窗状态</span>
+        <span>浮窗模式</span>
         <span id="playerStateText" class="muted">未开启</span>
       </div>
       <div class="row">
-        <button id="btnToggle" class="btn primary" onclick="toggleOverlay()">开启浮窗</button>
-        <button id="btnStealth" class="btn success" onclick="startStealth()">隐身守望</button>
-        <button class="btn" onclick="apiPost('/api/overlay/reconnect').then(()=>toast('已发起重连'))">重连</button>
+        <button id="btnModeShow" class="btn" onclick="setOverlayMode('show')">显示窗口</button>
+        <button id="btnModeStealth" class="btn" onclick="setOverlayMode('stealth')">隐身守护</button>
+        <button id="btnModeClose" class="btn" onclick="setOverlayMode('close')">关闭</button>
+        <button class="btn" style="flex:0 0 60px;" onclick="apiPost('/api/overlay/reconnect').then(()=>toast('已发起重连'))">重连</button>
+      </div>
+      <div class="row" style="margin-top:9px;">
+        <button id="btnQuickMotion" class="btn sm" onclick="quickToggleMotion()">动作监控：关</button>
+        <button id="btnQuickAudio" class="btn sm" onclick="quickToggleAudio()">声音监控：关</button>
       </div>
     </div>
 
@@ -430,9 +442,95 @@
       </div>
     </details>
 
-    <!-- 2. 画面变动监控（ROI）与隐身守望 -->
+    <!-- 2. 声音 / 宝宝叫声监控（实验性 · 纯本地） -->
+    <details id="grpAudioMonitor" class="group">
+      <summary>声音 / 宝宝叫声监控（实验性）</summary>
+      <div class="group-body">
+        <div class="muted" style="margin-bottom:8px;">
+          直接纯本地监听摄像头实时音轨（无需小米云看家助手，几乎不占视频解码）。对着摄像头说句话即可观察下方实时响度来校准阈值。
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:12px;">
+          <span id="audioStatusText" class="muted">状态：未开启</span>
+          <span id="audioLevelText" style="font-weight:600;">当前响度 0 / 阈值 42</span>
+        </div>
+        <div class="meter-track">
+          <div id="audioMeterFill" class="meter-fill"></div>
+          <div id="audioMeterThresh" class="meter-thresh" style="left:42%;"></div>
+        </div>
+
+        <div class="switch-row">
+          <span>开启声音 / 叫声监控（即时生效）</span>
+          <input id="chkAudioMonEnabled" type="checkbox" onchange="quickSaveAudioEnabled(this.checked)" />
+        </div>
+        <div class="switch-row">
+          <span>检测到叫声时自动弹出摄像头窗口</span>
+          <input id="chkAudioAutoPopup" type="checkbox" />
+        </div>
+        <div class="switch-row">
+          <span>报警附带叮咚提示音</span>
+          <input id="chkAudioDingDong" type="checkbox" />
+        </div>
+
+        <div class="field" style="margin-top:10px;">
+          <label><span>触发声音阈值（数值越低越灵敏）</span><span id="audioThreshVal">42</span></label>
+          <div class="stepper-row" style="margin-top:0;">
+            <button class="step-btn" onclick="stepInputRange('rngAudioThresh','audioThreshVal',-2,''); syncAudioThreshLine()">−</button>
+            <input id="rngAudioThresh" class="safe-range" type="range" min="10" max="95" value="42" oninput="audioThreshVal.textContent=this.value; syncAudioThreshLine()" />
+            <button class="step-btn" onclick="stepInputRange('rngAudioThresh','audioThreshVal',2,''); syncAudioThreshLine()">+</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label><span>弹出显示时长(秒)</span></label>
+            <input id="inpAudioPopupDur" type="number" min="5" max="600" value="25" />
+          </div>
+          <div class="field">
+            <label><span>弹出时摄像头音量</span><span id="audioPopupVolVal">80%</span></label>
+            <div class="stepper-row" style="margin-top:0;">
+              <button class="step-btn" onclick="stepInputRange('rngAudioPopupVol','audioPopupVolVal',-10,'%')">−</button>
+              <input id="rngAudioPopupVol" class="safe-range" type="range" min="0" max="150" value="80" oninput="audioPopupVolVal.textContent=this.value+'%'" />
+              <button class="step-btn" onclick="stepInputRange('rngAudioPopupVol','audioPopupVolVal',10,'%')">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="border-top:1px solid var(--border); margin:10px 0; padding-top:10px;">
+          <div style="font-weight:600; margin-bottom:6px; font-size:13px;">实验性：娃持续叫声自动处理</div>
+          <div class="switch-row">
+            <span>叫声持续满设定秒数自动暂停电视（已暂停则跳过）</span>
+            <input id="chkAudioPauseTv" type="checkbox" />
+          </div>
+          <div class="switch-row">
+            <span>叫声持续满设定秒数自动放大摄像头窗口</span>
+            <input id="chkAudioZoom" type="checkbox" />
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <div class="field">
+              <label><span>持续几秒触发</span></label>
+              <input id="inpAudioSustainedSec" type="number" min="2" max="60" value="5" />
+            </div>
+            <div class="field">
+              <label><span>放大窗口比例</span><span id="audioZoomVal">80%</span></label>
+              <div class="stepper-row" style="margin-top:0;">
+                <button class="step-btn" onclick="stepInputRange('rngAudioZoom','audioZoomVal',-5,'%')">−</button>
+                <input id="rngAudioZoom" class="safe-range" type="range" min="40" max="100" value="80" oninput="audioZoomVal.textContent=this.value+'%'" />
+                <button class="step-btn" onclick="stepInputRange('rngAudioZoom','audioZoomVal',5,'%')">+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <button class="btn primary sm" onclick="saveAudioMonitor()">保存声音监控配置</button>
+          <button class="btn sm" onclick="testSustainedSound()">模拟持续5s联动</button>
+        </div>
+      </div>
+    </details>
+
+    <!-- 3. 动作监控（ROI 区域画面变动） -->
     <details class="group">
-      <summary>画面变动监控（ROI）与隐身守望</summary>
+      <summary>动作监控（ROI 区域画面变动）</summary>
       <div class="group-body">
         <div class="row" style="margin-bottom:10px;">
           <button class="btn primary sm" onclick="reloadSnapshot()">截取当前电视画面</button>
@@ -445,8 +543,8 @@
         <div class="muted" id="roiCoordHint" style="margin-bottom:10px;">在画面上拖动框选警戒区域</div>
 
         <div class="switch-row">
-          <span>开启区域变动文字报警</span>
-          <input id="chkRoiEnabled" type="checkbox" />
+          <span>开启区域动作监控（即时生效）</span>
+          <input id="chkRoiEnabled" type="checkbox" onchange="quickSaveMotionEnabled(this.checked)" />
         </div>
         <div class="switch-row">
           <span>平时隐藏小窗，有画面变动才自动弹出</span>
@@ -823,29 +921,55 @@ function renderLive(forceHydrateSettings = false) {
     applyTheme(cfg.uiTheme, false);
   }
 
-  // 顶部状态
+  // 顶部状态 & 三态直选按钮高亮
   const badge = document.getElementById('statusBadge');
-  if (state.stealthHidden) {
-    badge.textContent = '隐身守望中';
+  const isStealth = !!(state.overlayShowing && state.stealthHidden);
+  const isVisible = !!(state.overlayShowing && !state.stealthHidden);
+
+  if (isStealth) {
+    badge.textContent = '隐身守护中';
     badge.className = 'badge warn';
-  } else if (state.overlayShowing) {
+  } else if (isVisible) {
     badge.textContent = '播放中';
     badge.className = 'badge ok';
+  } else if (state.audioMonitorRunning) {
+    badge.textContent = '仅声音守护中';
+    badge.className = 'badge warn';
   } else {
     badge.textContent = '已连接电视';
     badge.className = 'badge';
   }
 
   document.getElementById('permWarn').style.display = state.hasOverlayPermission ? 'none' : 'block';
-  document.getElementById('playerStateText').textContent = state.stealthHidden
-    ? '隐身守望中（有变动自动弹出）'
-    : (state.playerState || '未开启');
+  document.getElementById('playerStateText').textContent = isStealth
+    ? '隐身守护中（有动作/叫声自动弹出）'
+    : (isVisible ? (state.playerState || '播放中') : (state.audioMonitorRunning ? '窗口已关 · 声音守护中' : '未开启'));
   document.getElementById('debugInfoText').textContent = '诊断：' + (state.debugInfo || '-');
   document.getElementById('motionLive').textContent = '最近变动率 ' + ((state.lastMotionRatio || 0) * 100).toFixed(1) + '%';
 
-  const btnToggle = document.getElementById('btnToggle');
-  btnToggle.textContent = state.overlayShowing ? '关闭浮窗' : '开启浮窗';
-  btnToggle.className = 'btn ' + (state.overlayShowing ? 'danger' : 'primary');
+  document.getElementById('btnModeShow').className = 'btn' + (isVisible ? ' primary' : '');
+  document.getElementById('btnModeStealth').className = 'btn' + (isStealth ? ' success' : '');
+  document.getElementById('btnModeClose').className = 'btn' + (!state.overlayShowing ? ' danger' : '');
+
+  // 主页动作/声音监控快捷开关状态
+  const roiOn = !!(cfg.roi && cfg.roi.enabled);
+  const audioOn = !!(cfg.audioMonitor && cfg.audioMonitor.enabled);
+  const curAudioLevel = state.audioLevel || 0;
+  const btnQM = document.getElementById('btnQuickMotion');
+  btnQM.textContent = roiOn ? '动作监控：开' : '动作监控：关';
+  btnQM.className = 'btn sm' + (roiOn ? ' pill-active' : '');
+  const btnQA = document.getElementById('btnQuickAudio');
+  btnQA.textContent = audioOn ? ('声音监控：开 (' + curAudioLevel + ')') : '声音监控：关';
+  btnQA.className = 'btn sm' + (audioOn ? ' pill-active' : '');
+
+  // 声音实时响度条
+  const audioCfg = cfg.audioMonitor || {};
+  const thresh = audioCfg.threshold || 42;
+  document.getElementById('audioStatusText').textContent = '状态：' + (state.audioMonitorStatus || '未开启');
+  document.getElementById('audioLevelText').textContent = `当前响度 ${curAudioLevel} / 阈值 ${thresh}`;
+  const fill = document.getElementById('audioMeterFill');
+  fill.style.width = Math.min(100, Math.max(0, curAudioLevel)) + '%';
+  fill.style.background = curAudioLevel >= thresh ? 'var(--red)' : 'var(--green)';
 
   // 主页高频控件同步
   document.getElementById('rngSize').value = ov.sizePercent;
@@ -882,7 +1006,7 @@ function renderLive(forceHydrateSettings = false) {
   } else {
     alertList.innerHTML = alerts.map(a => {
       const t = new Date(a.timestamp).toLocaleTimeString();
-      const tag = a.source === 'roi' ? '区域监测' : 'HA/Webhook';
+      const tag = a.source === 'roi' ? '动作监测' : (a.source === 'audio' ? '声音监测' : 'HA/Webhook');
       return `<div class="alert-item"><div style="display:flex;justify-content:space-between;"><b>${escapeHtml(a.title)}</b><span class="muted">${tag} · ${t}</span></div><div class="muted" style="color:var(--text);margin-top:3px;">${escapeHtml(a.message)}</div></div>`;
     }).join('');
   }
@@ -895,6 +1019,25 @@ function renderLive(forceHydrateSettings = false) {
     document.getElementById('inpBannerColor').value = parsedBg.rgb.toLowerCase();
     document.getElementById('rngBannerAlpha').value = parsedBg.alpha;
     onBannerColorChanged();
+
+    const am = cfg.audioMonitor || {};
+    document.getElementById('chkAudioMonEnabled').checked = !!am.enabled;
+    document.getElementById('chkAudioAutoPopup').checked = am.autoPopupOnSound !== false;
+    document.getElementById('chkAudioDingDong').checked = am.soundEnabled !== false;
+    const amThresh = am.threshold || 42;
+    document.getElementById('rngAudioThresh').value = amThresh;
+    document.getElementById('audioThreshVal').textContent = amThresh;
+    document.getElementById('audioMeterThresh').style.left = amThresh + '%';
+    document.getElementById('inpAudioPopupDur').value = am.popupDurationSec || 25;
+    const amPopVol = am.popupVolume != null ? am.popupVolume : 80;
+    document.getElementById('rngAudioPopupVol').value = amPopVol;
+    document.getElementById('audioPopupVolVal').textContent = amPopVol + '%';
+    document.getElementById('chkAudioPauseTv').checked = am.pauseTvOnSustained !== false;
+    document.getElementById('chkAudioZoom').checked = am.zoomOnSustained !== false;
+    document.getElementById('inpAudioSustainedSec').value = am.sustainedSec || 5;
+    const amZoom = am.zoomSizePercent || 80;
+    document.getElementById('rngAudioZoom').value = amZoom;
+    document.getElementById('audioZoomVal').textContent = amZoom + '%';
 
     const roi = cfg.roi;
     roiDraft = { x: roi.x, y: roi.y, w: roi.w, h: roi.h };
@@ -1080,21 +1223,70 @@ function stepCache(delta) {
   saveOverlay({ networkCachingMs: next });
 }
 
-async function toggleOverlay() {
-  if (!state) return;
-  if (state.overlayShowing) {
+async function setOverlayMode(mode) {
+  if (mode === 'show') {
+    const res = await apiPost('/api/overlay/open', {});
+    toast(res.ok ? '已切至正常显示窗口' : (res.error || '开启失败'));
+  } else if (mode === 'stealth') {
+    const res = await apiPost('/api/overlay/stealth', {});
+    toast(res.ok ? '已切至隐身守护（完全不可见）' : (res.error || '启动失败'));
+  } else {
     await apiPost('/api/overlay/close');
     toast('已关闭悬浮窗');
-  } else {
-    const res = await apiPost('/api/overlay/open', {});
-    toast(res.ok ? '已开启悬浮窗' : (res.error || '开启失败'));
   }
   loadStatus(false);
 }
 
-async function startStealth() {
-  const res = await apiPost('/api/overlay/stealth', {});
-  toast(res.ok ? '已进入隐身守望（有变动自动弹出）' : (res.error || '启动失败'));
+async function quickToggleMotion() {
+  if (!state) return;
+  const next = !(state.config.roi && state.config.roi.enabled);
+  await quickSaveMotionEnabled(next);
+}
+
+async function quickSaveMotionEnabled(enabled) {
+  const res = await apiPost('/api/roi', { enabled });
+  toast(res.ok ? (enabled ? '已开启动作监控' : '已关闭动作监控') : (res.error || '保存失败'));
+  loadStatus(true);
+}
+
+async function quickToggleAudio() {
+  if (!state) return;
+  const next = !(state.config.audioMonitor && state.config.audioMonitor.enabled);
+  await quickSaveAudioEnabled(next);
+}
+
+async function quickSaveAudioEnabled(enabled) {
+  const res = await apiPost('/api/audio-monitor', { enabled });
+  toast(res.ok ? (enabled ? '已开启纯本地声音监控' : '已关闭声音监控') : (res.error || '保存失败'));
+  loadStatus(true);
+}
+
+function syncAudioThreshLine() {
+  const v = +document.getElementById('rngAudioThresh').value;
+  document.getElementById('audioMeterThresh').style.left = v + '%';
+}
+
+async function saveAudioMonitor() {
+  const payload = {
+    enabled: document.getElementById('chkAudioMonEnabled').checked,
+    autoPopupOnSound: document.getElementById('chkAudioAutoPopup').checked,
+    soundEnabled: document.getElementById('chkAudioDingDong').checked,
+    threshold: +document.getElementById('rngAudioThresh').value || 42,
+    popupDurationSec: +document.getElementById('inpAudioPopupDur').value || 25,
+    popupVolume: +document.getElementById('rngAudioPopupVol').value,
+    pauseTvOnSustained: document.getElementById('chkAudioPauseTv').checked,
+    zoomOnSustained: document.getElementById('chkAudioZoom').checked,
+    sustainedSec: +document.getElementById('inpAudioSustainedSec').value || 5,
+    zoomSizePercent: +document.getElementById('rngAudioZoom').value || 80
+  };
+  const res = await apiPost('/api/audio-monitor', payload);
+  toast(res.ok ? '声音监控设置已保存' : (res.error || '保存失败'));
+  loadStatus(true);
+}
+
+async function testSustainedSound() {
+  const res = await apiPost('/api/audio-monitor/test-sustained', {});
+  toast(res.message || (res.ok ? '已触发测试' : '失败'));
   loadStatus(false);
 }
 
@@ -1321,8 +1513,14 @@ setupStageDrag();
 setupRoiDraw();
 loadStatus(true);
 setInterval(() => {
-  if (document.visibilityState === 'visible') loadStatus(false);
-}, 8000);
+  if (document.visibilityState !== 'visible') return;
+  const audioGrp = document.getElementById('grpAudioMonitor');
+  const fastPoll = audioGrp && audioGrp.open;
+  if (fastPoll || (Date.now() - (window._lastSlowPoll || 0) >= 7500)) {
+    window._lastSlowPoll = Date.now();
+    loadStatus(false);
+  }
+}, 1500);
 </script>
 </body>
 </html>

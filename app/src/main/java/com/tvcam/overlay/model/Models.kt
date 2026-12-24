@@ -184,6 +184,69 @@ data class RoiConfig(
     }
 }
 
+data class AudioMonitorConfig(
+    val enabled: Boolean = false,
+    val threshold: Int = 42,               // 10..95 声音响度阈值
+    val autoPopupOnSound: Boolean = true,  // 检测到叫声时自动弹出小窗
+    val popupDurationSec: Int = 25,        // 弹出保持时长（秒）
+    val popupVolume: Int = 80,             // 弹出时摄像头拾音音量（0..150）
+    val cooldownSec: Int = 12,             // 普通叫声报警冷却（秒）
+    val alertTitle: String = "检测到宝宝叫声/声音",
+    val alertMessage: String = "摄像头检测到明显声音，请留意查看",
+    val soundEnabled: Boolean = true,      // 触发时播叮咚提示音
+    val sustainedSec: Int = 5,             // 实验性：持续发声多少秒触发放大/暂停（默认 5 秒）
+    val pauseTvOnSustained: Boolean = true,// 实验性：持续满 N 秒自动暂停电视（已暂停则跳过）
+    val zoomOnSustained: Boolean = true,   // 实验性：持续满 N 秒自动放大窗口
+    val zoomSizePercent: Int = 80          // 实验性：放大窗口比例（默认 80%）
+) {
+    fun normalized(): AudioMonitorConfig = copy(
+        threshold = threshold.coerceIn(10, 95),
+        popupDurationSec = popupDurationSec.coerceIn(5, 600),
+        popupVolume = popupVolume.coerceIn(0, 150),
+        cooldownSec = cooldownSec.coerceIn(3, 300),
+        alertTitle = alertTitle.trim().ifEmpty { "检测到宝宝叫声/声音" },
+        alertMessage = alertMessage.trim().ifEmpty { "摄像头检测到明显声音，请留意查看" },
+        sustainedSec = sustainedSec.coerceIn(2, 60),
+        zoomSizePercent = zoomSizePercent.coerceIn(40, 100)
+    )
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("threshold", threshold)
+        .put("autoPopupOnSound", autoPopupOnSound)
+        .put("popupDurationSec", popupDurationSec)
+        .put("popupVolume", popupVolume)
+        .put("cooldownSec", cooldownSec)
+        .put("alertTitle", alertTitle)
+        .put("alertMessage", alertMessage)
+        .put("soundEnabled", soundEnabled)
+        .put("sustainedSec", sustainedSec)
+        .put("pauseTvOnSustained", pauseTvOnSustained)
+        .put("zoomOnSustained", zoomOnSustained)
+        .put("zoomSizePercent", zoomSizePercent)
+
+    companion object {
+        fun fromJson(obj: JSONObject?): AudioMonitorConfig {
+            if (obj == null) return AudioMonitorConfig()
+            return AudioMonitorConfig(
+                enabled = obj.optBoolean("enabled", false),
+                threshold = obj.optInt("threshold", 42),
+                autoPopupOnSound = obj.optBoolean("autoPopupOnSound", true),
+                popupDurationSec = obj.optInt("popupDurationSec", 25),
+                popupVolume = obj.optInt("popupVolume", 80),
+                cooldownSec = obj.optInt("cooldownSec", 12),
+                alertTitle = obj.optString("alertTitle", "检测到宝宝叫声/声音"),
+                alertMessage = obj.optString("alertMessage", "摄像头检测到明显声音，请留意查看"),
+                soundEnabled = obj.optBoolean("soundEnabled", true),
+                sustainedSec = obj.optInt("sustainedSec", 5),
+                pauseTvOnSustained = obj.optBoolean("pauseTvOnSustained", true),
+                zoomOnSustained = obj.optBoolean("zoomOnSustained", true),
+                zoomSizePercent = obj.optInt("zoomSizePercent", 80)
+            ).normalized()
+        }
+    }
+}
+
 data class AppConfig(
     val sourceMode: SourceMode = SourceMode.EXTERNAL_GO2RTC,
     val externalGo2RtcUrl: String = "http://192.168.1.2:1984",
@@ -199,6 +262,7 @@ data class AppConfig(
     val webhookVolume: Int = 80,
     val overlay: OverlayConfig = OverlayConfig(),
     val roi: RoiConfig = RoiConfig(),
+    val audioMonitor: AudioMonitorConfig = AudioMonitorConfig(),
     val customCameras: List<CustomCamera> = emptyList()
 ) {
     fun toJson(): JSONObject {
@@ -219,6 +283,7 @@ data class AppConfig(
             .put("webhookVolume", webhookVolume)
             .put("overlay", overlay.toJson())
             .put("roi", roi.toJson())
+            .put("audioMonitor", audioMonitor.toJson())
             .put("customCameras", customs)
     }
 
@@ -261,6 +326,7 @@ data class AppConfig(
                 webhookVolume = obj.optInt("webhookVolume", 80).coerceIn(0, 150),
                 overlay = OverlayConfig.fromJson(obj.optJSONObject("overlay")),
                 roi = RoiConfig.fromJson(obj.optJSONObject("roi")),
+                audioMonitor = AudioMonitorConfig.fromJson(obj.optJSONObject("audioMonitor")),
                 customCameras = list
             )
         }
