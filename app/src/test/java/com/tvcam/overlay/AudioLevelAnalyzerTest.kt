@@ -2,8 +2,10 @@ package com.tvcam.overlay
 
 import com.tvcam.overlay.model.AudioMonitorConfig
 import com.tvcam.overlay.motion.AudioLevelAnalyzer
+import com.tvcam.overlay.motion.RtspAudioMonitor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -84,5 +86,32 @@ class AudioLevelAnalyzerTest {
 
         val boosted = AudioLevelAnalyzer.applyVolumePcm16Le(src, 150)
         assertTrue(AudioLevelAnalyzer.pcm16LeToLevel(boosted) >= AudioLevelAnalyzer.pcm16LeToLevel(src))
+    }
+
+    @Test
+    fun rtspSdpAndTransportParser_skipsBackchannelAndParsesInterleaved() {
+        val sdp = """
+            v=0
+            o=- 1 1 IN IP4 127.0.0.1
+            s=go2rtc
+            m=video 0 RTP/AVP 96
+            a=rtpmap:96 H265/90000
+            a=control:trackID=0
+            m=audio 0 RTP/AVP 97
+            a=rtpmap:97 OPUS/48000/2
+            a=control:trackID=1
+            a=recvonly
+            m=audio 0 RTP/AVP 98
+            a=rtpmap:98 OPUS/48000/2
+            a=control:trackID=2
+            a=sendonly
+        """.trimIndent()
+
+        val track = RtspAudioMonitor.parseAudioTrackFromSdp(sdp, "rtsp://192.168.1.2:8554/xiaomi_zoom_sd")
+        assertNotNull(track)
+        assertEquals("OPUS", track!!.codec)
+        assertEquals("rtsp://192.168.1.2:8554/xiaomi_zoom_sd/trackID=2", track.controlUrl)
+        assertEquals(2, RtspAudioMonitor.parseInterleavedRtpChannel("RTP/AVP/TCP;unicast;interleaved=2-3"))
+        assertEquals(0, RtspAudioMonitor.parseInterleavedRtpChannel(null))
     }
 }

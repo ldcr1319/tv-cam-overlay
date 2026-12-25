@@ -26,6 +26,7 @@ import com.tvcam.overlay.model.CustomCamera
 import com.tvcam.overlay.model.OverlayConfig
 import com.tvcam.overlay.model.RoiConfig
 import com.tvcam.overlay.model.SourceMode
+import com.tvcam.overlay.motion.AudioFallbackPlayer
 import com.tvcam.overlay.motion.RtspAudioMonitor
 import com.tvcam.overlay.ui.MainActivity
 import com.tvcam.overlay.util.NetworkUtils
@@ -45,6 +46,9 @@ class OverlayService : Service() {
         private set
     lateinit var audioMonitor: RtspAudioMonitor
         private set
+    private lateinit var audioFallbackPlayer: AudioFallbackPlayer
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var fallbackCheckRunnable: Runnable? = null
 
     private var webServer: LocalWebServer? = null
     private val ioExecutor = Executors.newCachedThreadPool()
@@ -83,6 +87,7 @@ class OverlayService : Service() {
             onSoundAlert = { level -> handleSoundAlert(level) },
             onSustainedSound = { level, sec -> handleSustainedSound(level, sec) }
         )
+        audioFallbackPlayer = AudioFallbackPlayer(this)
 
         startForegroundNotification()
         startWebServer(configStore.get().webPort)
@@ -112,6 +117,8 @@ class OverlayService : Service() {
             webServer?.stop()
         } catch (_: Exception) {
         }
+        cancelAudioFallbackCheck()
+        if (::audioFallbackPlayer.isInitialized) audioFallbackPlayer.stop()
         audioMonitor.stop()
         overlayController.releaseAll()
         builtinGo2Rtc.stop()
@@ -288,20 +295,67 @@ class OverlayService : Service() {
             0
         }
         val needPlayback = visibleVol > 0
-        audioMonitor.playbackVolumePercent = visibleVol
+
+        if (!needPlayback) {
+            cancelAudioFallbackCheck()
+            if (::audioFallbackPlayer.isInitialized) audioFallbackPlayer.stop()
+        }
 
         if (!needMonitor && !needPlayback) {
+            audioMonitor.playbackVolumePercent = 0
             audioMonitor.stop()
             return
         }
         val target = preferredCamera
             ?: overlayController.currentCamera
             ?: resolveActiveCamera(cfg)
-        if (target != null) {
-            audioMonitor.start(target.rtspUrl)
-        } else {
+        if (target == null) {
+            audioMonitor.playbackVolumePercent = 0
             audioMonitor.stop()
+            cancelAudioFallbackCheck()
+            if (::audioFallbackPlayer.isInitialized) audioFallbackPlayer.stop()
+            return
         }
+
+        // 若兜底纯音频 LibVLC 已经在播，保持由兜底播放器出声并实时调音量（避免双音回声）
+        if (needPlayback && ::audioFallbackPlayer.isInitialized && audioFallbackPlayer.isPlaying()) {
+            audioMonitor.playbackVolumePercent = 0
+            audioFallbackPlayer.playOrUpdate(target.rtspUrl, visibleVol)
+        } else {
+            audioMonitor.playbackVolumePercent = visibleVol
+        }
+
+        audioMonitor.start(target.rtspUrl)
+
+        // 若需要出声但 1.6 秒后 RtspAudioMonitor 仍未吐出 PCM，则自动切纯音频 LibVLC 兜底（不重连视频）
+        if (needPlayback) {
+            scheduleAudioFallbackCheck(target.rtspUrl)
+        }
+    }
+
+    private fun scheduleAudioFallbackCheck(rtspUrl: String) {
+        cancelAudioFallbackCheck()
+        val task = Runnable {
+            val vol = if (overlayController.isShowing && !overlayController.isStealthHidden) {
+                overlayController.effectiveVolume()
+            } else {
+                0
+            }
+            if (vol <= 0) return@Runnable
+            if (!audioMonitor.hasHealthyPcmOutput()) {
+                audioMonitor.playbackVolumePercent = 0
+                if (::audioFallbackPlayer.isInitialized) {
+                    audioFallbackPlayer.playOrUpdate(rtspUrl, vol)
+                }
+            }
+        }
+        fallbackCheckRunnable = task
+        mainHandler.postDelayed(task, 1600L)
+    }
+
+    private fun cancelAudioFallbackCheck() {
+        fallbackCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+        fallbackCheckRunnable = null
     }
 
     fun triggerSustainedSoundAction(level: Int, durationSec: Int, isTest: Boolean = false): String {

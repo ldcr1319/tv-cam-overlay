@@ -18,9 +18,10 @@ import java.nio.ByteOrder
 
 /**
  * 轻量级纯本地 RTSP 音频管线：
- * 1. 仅 SETUP RTSP 流中的 audio track（不拉取视频帧），原生解码 Opus / PCMA / PCMU / AAC 为 16-bit PCM；
- * 2. 开启声音监控时：实时计算响度（0..100）并识别娃叫声与持续发声；
- * 3. 当 playbackVolumePercent > 0 时：直接通过 AudioTrack 流式输出声音（零重连、不中断视频画面，且不抢占电视音频焦点）。
+ * 1. 仅 SETUP RTSP 流中的接收方向 audio track（跳过 a=recvonly 对讲回传轨），动态读取 interleaved 通道号；
+ * 2. 原生解码 Opus / PCMA / PCMU / AAC 为 16-bit PCM；
+ * 3. 开启声音监控时计算实时响度（0..100）并识别娃叫声与持续发声；
+ * 4. 当 playbackVolumePercent > 0 时直接通过 AudioTrack 流式出声（不中断视频画面，不抢占电视音频焦点）。
  */
 class RtspAudioMonitor(
     private val configProvider: () -> AudioMonitorConfig,
@@ -38,10 +39,6 @@ class RtspAudioMonitor(
     @Volatile
     private var activeSocket: Socket? = null
 
-    /**
-     * 实时摄像头声音播放音量（0=静音不占音轨，1..150=流式出声）。
-     * 随时可无锁修改，下一帧（~20ms）即刻生效，不重连视频也不重连音频！
-     */
     @Volatile
     var playbackVolumePercent: Int = 0
 
@@ -53,11 +50,21 @@ class RtspAudioMonitor(
     var statusText: String = "未开启"
         private set
 
+    @Volatile
+    var decodedPcmChunks: Long = 0L
+        private set
+
+    @Volatile
+    var receivedRtpPackets: Long = 0L
+        private set
+
     fun start(rtspUrl: String) {
         if (running && currentUrl == rtspUrl) return
         stop()
         currentUrl = rtspUrl
         running = true
+        decodedPcmChunks = 0L
+        receivedRtpPackets = 0L
         analyzer.reset()
         statusText = "正在连接音频流..."
 
@@ -72,6 +79,8 @@ class RtspAudioMonitor(
         running = false
         currentUrl = null
         currentLevel = 0
+        decodedPcmChunks = 0L
+        receivedRtpPackets = 0L
         statusText = "未开启"
         try {
             activeSocket?.close()
@@ -85,6 +94,8 @@ class RtspAudioMonitor(
 
     fun isRunning(): Boolean = running
 
+    fun hasHealthyPcmOutput(): Boolean = running && decodedPcmChunks > 0L
+
     private fun runLoop(rtspUrl: String) {
         while (running) {
             try {
@@ -93,6 +104,7 @@ class RtspAudioMonitor(
                 if (!running) break
                 statusText = "音频重连中: ${e.message ?: "连接断开"}"
                 currentLevel = 0
+                decodedPcmChunks = 0L
                 analyzer.reset()
                 try {
                     Thread.sleep(3000)
@@ -103,13 +115,14 @@ class RtspAudioMonitor(
         }
     }
 
-    private data class AudioTrackInfo(
+    internal data class AudioTrackInfo(
         val controlUrl: String,
         val payloadType: Int,
         val codec: String, // OPUS, PCMA, PCMU, AAC
         val sampleRate: Int,
         val channels: Int,
-        val aacConfigHex: String?
+        val aacConfigHex: String?,
+        val isBackchannel: Boolean = false
     )
 
     private class PcmOutputMeta(var sampleRate: Int, var channels: Int)
@@ -200,8 +213,9 @@ class RtspAudioMonitor(
             if (describeResp.statusCode != 200) {
                 throw IllegalStateException("DESCRIBE HTTP ${describeResp.statusCode}")
             }
-            val track = parseAudioTrackFromSdp(describeResp.body, cleanUrl)
-                ?: throw IllegalStateException("该摄像头流未包含可识别的音轨")
+            val baseForControl = describeResp.headers["content-base"]?.trim()?.ifEmpty { null } ?: cleanUrl
+            val track = parseAudioTrackFromSdp(describeResp.body, baseForControl)
+                ?: throw IllegalStateException("未找到可识别的接收音轨")
 
             val setupResp = sendRtspRequest(
                 input, output, "SETUP", track.controlUrl, cseq++,
@@ -211,10 +225,11 @@ class RtspAudioMonitor(
                 throw IllegalStateException("SETUP 失败 (${setupResp.statusCode})")
             }
             val sessionId = setupResp.headers["session"]?.substringBefore(';')?.trim()
+            val rtpChannel = parseInterleavedRtpChannel(setupResp.headers["transport"])
 
             val playHeaders = mutableMapOf("Range" to "npt=0.000-")
             if (!sessionId.isNullOrEmpty()) playHeaders["Session"] = sessionId
-            val playResp = sendRtspRequest(input, output, "PLAY", cleanUrl, cseq++, playHeaders, authHeader)
+            val playResp = sendRtspRequest(input, output, "PLAY", baseForControl, cseq++, playHeaders, authHeader)
             if (playResp.statusCode != 200) {
                 throw IllegalStateException("PLAY 失败 (${playResp.statusCode})")
             }
@@ -224,11 +239,15 @@ class RtspAudioMonitor(
                 sampleRate = if (track.codec == "OPUS") 48000 else track.sampleRate,
                 channels = track.channels
             )
-            statusText = "运行中 (${track.codec} ${outMeta.sampleRate / 1000}kHz)"
+            receivedRtpPackets = 0L
+            decodedPcmChunks = 0L
+            var lastDecodeErr: String? = null
+            statusText = "运行中 (${track.codec} ${outMeta.sampleRate / 1000}kHz ch=$rtpChannel 等待音频包)"
 
             val pcmWindow = ByteArrayOutputStream(8192)
             var lastEmitMs = System.currentTimeMillis()
             var lastKeepAliveMs = lastEmitMs
+            var lastStatusUpdateMs = lastEmitMs
             val bufferInfo = MediaCodec.BufferInfo()
             var ptsUs = 0L
 
@@ -236,10 +255,9 @@ class RtspAudioMonitor(
                 val now = System.currentTimeMillis()
                 if (now - lastKeepAliveMs >= 25_000L && !sessionId.isNullOrEmpty()) {
                     lastKeepAliveMs = now
-                    writeKeepAliveOptions(output, cleanUrl, cseq++, sessionId, authHeader)
+                    writeKeepAliveOptions(output, baseForControl, cseq++, sessionId, authHeader)
                 }
 
-                // 若当前已切回静音，立刻释放 AudioTrack 归还音频通路
                 val vol = playbackVolumePercent
                 if (vol <= 0 && audioTrack != null) {
                     releaseAudioTrack()
@@ -254,34 +272,42 @@ class RtspAudioMonitor(
                     if (channel < 0 || lenHi < 0 || lenLo < 0) break
                     val frameLen = (lenHi shl 8) or lenLo
                     val frame = readExact(input, frameLen) ?: break
-                    if (channel != 0) continue
+                    // 跳过 RTCP（通常为 rtpChannel + 1）；匹配协商出的真实 rtpChannel
+                    if (channel != rtpChannel) continue
 
                     val payloadOffset = rtpPayloadOffset(frame) ?: continue
                     val payloadLen = frame.size - payloadOffset
                     if (payloadLen <= 0) continue
 
-                    val pcmChunk = when (track.codec) {
-                        "PCMA" -> AudioLevelAnalyzer.decodePcmaToPcm16Le(frame, payloadOffset, payloadLen)
-                        "PCMU" -> AudioLevelAnalyzer.decodePcmuToPcm16Le(frame, payloadOffset, payloadLen)
-                        "OPUS" -> decodeWithMediaCodec(codec, frame, payloadOffset, payloadLen, ptsUs, bufferInfo, outMeta).also {
-                            ptsUs += 20_000L
-                        }
-                        "AAC" -> {
-                            val aacOffset = stripAacAuHeader(frame, payloadOffset, payloadLen)
-                            val aacLen = frame.size - aacOffset
-                            if (aacLen > 0) {
-                                decodeWithMediaCodec(codec, frame, aacOffset, aacLen, ptsUs, bufferInfo, outMeta).also {
-                                    ptsUs += 21_333L
-                                }
-                            } else {
-                                ByteArray(0)
+                    receivedRtpPackets++
+
+                    val pcmChunk = try {
+                        when (track.codec) {
+                            "PCMA" -> AudioLevelAnalyzer.decodePcmaToPcm16Le(frame, payloadOffset, payloadLen)
+                            "PCMU" -> AudioLevelAnalyzer.decodePcmuToPcm16Le(frame, payloadOffset, payloadLen)
+                            "OPUS" -> decodeWithMediaCodec(codec, frame, payloadOffset, payloadLen, ptsUs, bufferInfo, outMeta).also {
+                                ptsUs += 20_000L
                             }
+                            "AAC" -> {
+                                val aacOffset = stripAacAuHeader(frame, payloadOffset, payloadLen)
+                                val aacLen = frame.size - aacOffset
+                                if (aacLen > 0) {
+                                    decodeWithMediaCodec(codec, frame, aacOffset, aacLen, ptsUs, bufferInfo, outMeta).also {
+                                        ptsUs += 21_333L
+                                    }
+                                } else {
+                                    ByteArray(0)
+                                }
+                            }
+                            else -> ByteArray(0)
                         }
-                        else -> ByteArray(0)
+                    } catch (e: Exception) {
+                        lastDecodeErr = e.javaClass.simpleName + ":" + (e.message ?: "")
+                        ByteArray(0)
                     }
 
                     if (pcmChunk.isNotEmpty()) {
-                        // 实时出声（若 playbackVolumePercent > 0），约 20ms 级延迟，无需重连视频
+                        decodedPcmChunks++
                         val playVol = playbackVolumePercent
                         if (playVol > 0) {
                             writeToAudioTrack(pcmChunk, outMeta.sampleRate, outMeta.channels, playVol)
@@ -289,7 +315,6 @@ class RtspAudioMonitor(
                             releaseAudioTrack()
                         }
 
-                        // 若启用了声音监测，累计窗口算响度
                         val cfg = configProvider()
                         if (cfg.enabled) {
                             pcmWindow.write(pcmChunk)
@@ -316,6 +341,13 @@ class RtspAudioMonitor(
                             pcmWindow.reset()
                         }
                     }
+
+                    val stNow = System.currentTimeMillis()
+                    if (stNow - lastStatusUpdateMs >= 1500L) {
+                        lastStatusUpdateMs = stNow
+                        val errPart = if (lastDecodeErr != null) " err=$lastDecodeErr" else ""
+                        statusText = "运行中 (${track.codec} ${outMeta.sampleRate / 1000}kHz rtp=$receivedRtpPackets pcm=$decodedPcmChunks$errPart)"
+                    }
                 } else if (b == 'R'.code) {
                     skipRtspResponseLineAndHeaders(input)
                 }
@@ -338,22 +370,17 @@ class RtspAudioMonitor(
     private fun createMediaCodecIfNeeded(track: AudioTrackInfo): MediaCodec? {
         return when (track.codec) {
             "OPUS" -> {
-                val format = MediaFormat.createAudioFormat("audio/opus", 48000, track.channels)
-                format.setByteBuffer("csd-0", ByteBuffer.wrap(buildOpusHead(track.channels, 48000)))
-                val csd1 = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0L)
-                csd1.flip()
-                format.setByteBuffer("csd-1", csd1)
-                val csd2 = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(80_000_000L)
-                csd2.flip()
-                format.setByteBuffer("csd-2", csd2)
-                MediaCodec.createDecoderByType("audio/opus").apply {
-                    configure(format, null, null, 0)
-                    start()
+                val ch = track.channels.coerceIn(1, 2)
+                try {
+                    configureOpusDecoder(ch, includeSkipRoll = true)
+                } catch (_: Exception) {
+                    configureOpusDecoder(ch, includeSkipRoll = false)
                 }
             }
 
             "AAC" -> {
                 val format = MediaFormat.createAudioFormat("audio/mp4a-latm", track.sampleRate, track.channels)
+                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
                 val cfgBytes = hexToBytes(track.aacConfigHex) ?: byteArrayOf(0x12, 0x10)
                 format.setByteBuffer("csd-0", ByteBuffer.wrap(cfgBytes))
                 MediaCodec.createDecoderByType("audio/mp4a-latm").apply {
@@ -363,6 +390,24 @@ class RtspAudioMonitor(
             }
 
             else -> null
+        }
+    }
+
+    private fun configureOpusDecoder(channels: Int, includeSkipRoll: Boolean): MediaCodec {
+        val format = MediaFormat.createAudioFormat("audio/opus", 48000, channels)
+        format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+        format.setByteBuffer("csd-0", ByteBuffer.wrap(buildOpusHead(channels, 48000)))
+        if (includeSkipRoll) {
+            val csd1 = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0L)
+            csd1.flip()
+            format.setByteBuffer("csd-1", csd1)
+            val csd2 = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(80_000_000L)
+            csd2.flip()
+            format.setByteBuffer("csd-2", csd2)
+        }
+        return MediaCodec.createDecoderByType("audio/opus").apply {
+            configure(format, null, null, 0)
+            start()
         }
     }
 
@@ -386,7 +431,7 @@ class RtspAudioMonitor(
             }
         }
         val outStream = ByteArrayOutputStream()
-        var outIdx = codec.dequeueOutputBuffer(info, 2000)
+        var outIdx = codec.dequeueOutputBuffer(info, 5000)
         while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
             if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val fmt = codec.outputFormat
@@ -444,76 +489,6 @@ class RtspAudioMonitor(
             off += 4 + extWords * 4
         }
         return if (off < packet.size) off else null
-    }
-
-    private fun parseAudioTrackFromSdp(sdp: String, baseUrl: String): AudioTrackInfo? {
-        val lines = sdp.lines().map { it.trim() }
-        var inAudio = false
-        var payloadType = -1
-        var control: String? = null
-        var codec: String? = null
-        var sampleRate = 48000
-        var channels = 1
-        var aacConfigHex: String? = null
-
-        for (line in lines) {
-            if (line.startsWith("m=")) {
-                if (inAudio && codec != null) break
-                inAudio = line.startsWith("m=audio ")
-                if (inAudio) {
-                    val parts = line.split(' ')
-                    payloadType = parts.getOrNull(3)?.toIntOrNull() ?: -1
-                    if (payloadType == 8) {
-                        codec = "PCMA"; sampleRate = 8000; channels = 1
-                    } else if (payloadType == 0) {
-                        codec = "PCMU"; sampleRate = 8000; channels = 1
-                    }
-                }
-                continue
-            }
-            if (!inAudio) continue
-            if (line.startsWith("a=control:")) {
-                control = line.removePrefix("a=control:").trim()
-            } else if (line.startsWith("a=rtpmap:")) {
-                val content = line.removePrefix("a=rtpmap:").trim()
-                val sp = content.indexOf(' ')
-                if (sp > 0) {
-                    val pt = content.substring(0, sp).toIntOrNull()
-                    if (payloadType < 0 || pt == payloadType) {
-                        val enc = content.substring(sp + 1).split('/')
-                        val name = enc.getOrNull(0)?.uppercase().orEmpty()
-                        sampleRate = enc.getOrNull(1)?.toIntOrNull() ?: sampleRate
-                        channels = enc.getOrNull(2)?.toIntOrNull() ?: if (name == "OPUS") 2 else 1
-                        codec = when {
-                            name.contains("OPUS") -> "OPUS"
-                            name == "PCMA" -> "PCMA"
-                            name == "PCMU" -> "PCMU"
-                            name.contains("MPEG4-GENERIC") || name.contains("MP4A") -> "AAC"
-                            else -> codec
-                        }
-                    }
-                }
-            } else if (line.startsWith("a=fmtp:")) {
-                val cfgMatch = Regex("config=([0-9a-fA-F]+)", RegexOption.IGNORE_CASE).find(line)
-                if (cfgMatch != null) {
-                    aacConfigHex = cfgMatch.groupValues[1]
-                }
-            }
-        }
-
-        val resolvedCodec = codec ?: return null
-        val ctrl = control ?: return null
-        val resolvedCtrl = when {
-            ctrl.startsWith("rtsp://", ignoreCase = true) -> ctrl
-            ctrl == "*" -> baseUrl
-            ctrl.startsWith("/") -> {
-                val u = URI.create(baseUrl)
-                val p = if (u.port > 0) ":${u.port}" else ""
-                "rtsp://${u.host}$p$ctrl"
-            }
-            else -> baseUrl.trimEnd('/') + "/" + ctrl
-        }
-        return AudioTrackInfo(resolvedCtrl, payloadType, resolvedCodec, sampleRate, channels, aacConfigHex)
     }
 
     private data class RtspResp(val statusCode: Int, val headers: Map<String, String>, val body: String)
@@ -618,6 +593,119 @@ class RtspAudioMonitor(
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    companion object {
+        internal fun parseInterleavedRtpChannel(transportHeader: String?): Int {
+            if (transportHeader.isNullOrBlank()) return 0
+            val m = Regex("interleaved=(\\d+)", RegexOption.IGNORE_CASE).find(transportHeader)
+            return m?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        }
+
+        internal fun parseAudioTrackFromSdp(sdp: String, baseUrl: String): AudioTrackInfo? {
+            val lines = sdp.lines().map { it.trim() }
+            val candidates = mutableListOf<AudioTrackInfo>()
+
+            var inAudio = false
+            var payloadType = -1
+            var control: String? = null
+            var codec: String? = null
+            var sampleRate = 48000
+            var channels = 1
+            var aacConfigHex: String? = null
+            var isBackchannel = false
+
+            fun flushCurrent() {
+                if (!inAudio) return
+                val resolvedCodec = codec ?: return
+                val ctrl = control ?: return
+                val resolvedCtrl = when {
+                    ctrl.startsWith("rtsp://", ignoreCase = true) -> ctrl
+                    ctrl == "*" -> baseUrl
+                    ctrl.startsWith("/") -> {
+                        val u = URI.create(baseUrl)
+                        val p = if (u.port > 0) ":${u.port}" else ""
+                        "rtsp://${u.host}$p$ctrl"
+                    }
+                    else -> baseUrl.trimEnd('/') + "/" + ctrl
+                }
+                candidates.add(
+                    AudioTrackInfo(
+                        controlUrl = resolvedCtrl,
+                        payloadType = payloadType,
+                        codec = resolvedCodec,
+                        sampleRate = sampleRate,
+                        channels = channels,
+                        aacConfigHex = aacConfigHex,
+                        isBackchannel = isBackchannel
+                    )
+                )
+            }
+
+            for (line in lines) {
+                if (line.startsWith("m=")) {
+                    flushCurrent()
+                    inAudio = line.startsWith("m=audio ")
+                    payloadType = -1
+                    control = null
+                    codec = null
+                    sampleRate = 48000
+                    channels = 1
+                    aacConfigHex = null
+                    isBackchannel = false
+                    if (inAudio) {
+                        val parts = line.split(' ')
+                        payloadType = parts.getOrNull(3)?.toIntOrNull() ?: -1
+                        if (payloadType == 8) {
+                            codec = "PCMA"; sampleRate = 8000; channels = 1
+                        } else if (payloadType == 0) {
+                            codec = "PCMU"; sampleRate = 8000; channels = 1
+                        }
+                    }
+                    continue
+                }
+                if (!inAudio) continue
+                when {
+                    line.equals("a=recvonly", ignoreCase = true) -> {
+                        // 在 DESCRIBE 的 SDP 中，a=recvonly 表示服务端接收（双向对讲喇叭回传轨），不是麦克风输出轨
+                        isBackchannel = true
+                    }
+                    line.startsWith("a=control:", ignoreCase = true) -> {
+                        control = line.substringAfter(':').trim()
+                    }
+                    line.startsWith("a=rtpmap:", ignoreCase = true) -> {
+                        val content = line.substringAfter(':').trim()
+                        val sp = content.indexOf(' ')
+                        if (sp > 0) {
+                            val pt = content.substring(0, sp).toIntOrNull()
+                            if (payloadType < 0 || pt == payloadType) {
+                                val enc = content.substring(sp + 1).split('/')
+                                val name = enc.getOrNull(0)?.uppercase().orEmpty()
+                                sampleRate = enc.getOrNull(1)?.toIntOrNull() ?: sampleRate
+                                channels = enc.getOrNull(2)?.toIntOrNull() ?: if (name == "OPUS") 2 else 1
+                                codec = when {
+                                    name.contains("OPUS") -> "OPUS"
+                                    name == "PCMA" -> "PCMA"
+                                    name == "PCMU" -> "PCMU"
+                                    name.contains("MPEG4-GENERIC") || name.contains("MP4A") -> "AAC"
+                                    else -> codec
+                                }
+                            }
+                        }
+                    }
+                    line.startsWith("a=fmtp:", ignoreCase = true) -> {
+                        val cfgMatch = Regex("config=([0-9a-fA-F]+)", RegexOption.IGNORE_CASE).find(line)
+                        if (cfgMatch != null) {
+                            aacConfigHex = cfgMatch.groupValues[1]
+                        }
+                    }
+                }
+            }
+            flushCurrent()
+
+            // 优先选非回传轨（摄像头麦克风），都没有才兜底
+            return candidates.firstOrNull { !it.isBackchannel } ?: candidates.firstOrNull()
         }
     }
 }
