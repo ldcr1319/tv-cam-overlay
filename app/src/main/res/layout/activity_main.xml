@@ -4,7 +4,10 @@
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
     android:orientation="vertical"
-    android:padding="28dp">
+    android:paddingLeft="24dp"
+    android:paddingTop="18dp"
+    android:paddingRight="24dp"
+    android:paddingBottom="18dp">
 
     <!-- 顶部栏 -->
     <LinearLayout
@@ -12,25 +15,64 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="18dp">
+        android:paddingBottom="14dp">
 
         <TextView
             android:id="@+id/tvHeaderTitle"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:text="@string/app_name"
             android:textColor="@color/text_primary"
-            android:textSize="28sp"
+            android:textSize="24sp"
             android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvModePill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/tv_status_pill_bg"
+            android:paddingLeft="10dp"
+            android:paddingTop="4dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="4dp"
+            android:text="NAS外部"
+            android:textColor="@color/accent"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/tvMonitorSummaryPill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/tv_status_pill_bg"
+            android:paddingLeft="12dp"
+            android:paddingTop="5dp"
+            android:paddingRight="12dp"
+            android:paddingBottom="5dp"
+            android:text="动作:关 · 声音/HA:关"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
 
         <TextView
             android:id="@+id/tvStatusSummary"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="服务启动中..."
+            android:background="@drawable/tv_status_pill_bg"
+            android:paddingLeft="12dp"
+            android:paddingTop="5dp"
+            android:paddingRight="12dp"
+            android:paddingBottom="5dp"
+            android:text="○ 服务启动中..."
             android:textColor="@color/accent"
-            android:textSize="15sp" />
+            android:textSize="13sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- 主内容两栏 -->
@@ -40,27 +82,35 @@
         android:layout_weight="1"
         android:orientation="horizontal">
 
-        <!-- 左侧：手机扫码控制 + 状态与快捷按钮 -->
+        <!-- 左侧：手机扫码控制 + 权限与当前参数概览 -->
         <LinearLayout
-            android:layout_width="340dp"
+            android:layout_width="288dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="24dp"
-            android:background="@color/bg_card"
+            android:layout_marginEnd="16dp"
+            android:background="@drawable/tv_panel_bg"
             android:orientation="vertical"
-            android:padding="18dp">
+            android:padding="16dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="手机扫码局域网控制"
                 android:textColor="@color/text_primary"
-                android:textSize="17sp"
+                android:textSize="15sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="微信 / 浏览器扫码，支持精细拖动与画警戒区"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
 
             <ImageView
                 android:id="@+id/ivQrCode"
-                android:layout_width="176dp"
-                android:layout_height="176dp"
+                android:layout_width="160dp"
+                android:layout_height="160dp"
                 android:layout_gravity="center_horizontal"
                 android:layout_marginTop="12dp"
                 android:layout_marginBottom="10dp"
@@ -76,17 +126,24 @@
                 android:gravity="center"
                 android:text="http://获取IP中:8088"
                 android:textColor="@color/accent"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginBottom="10dp"
+                android:background="#263652" />
 
             <TextView
                 android:id="@+id/tvPermissionStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
                 android:text="悬浮窗权限：检测中"
                 android:textColor="@color/accent_amber"
-                android:textSize="13sp" />
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvAdbHint"
@@ -95,20 +152,34 @@
                 android:layout_marginTop="4dp"
                 android:text="若TCL隐藏权限入口，请用ADB授权：\nadb shell appops set com.tvcam.overlay SYSTEM_ALERT_WINDOW allow"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp"
+                android:textSize="10sp"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnGrantPermission"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="10dp"
-                android:background="@drawable/tv_card_bg"
+                android:layout_height="36dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/tv_btn_active_amber"
                 android:focusable="true"
-                android:text="尝试打开悬浮窗权限设置"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:stateListAnimator="@null"
+                android:text="打开悬浮窗权限设置"
+                android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="13sp"
+                android:textSize="12sp"
+                android:textStyle="bold"
                 android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvOverlayQuickInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="位置：左上 · 尺寸：26% · 静音"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
 
             <View
                 android:layout_width="match_parent"
@@ -118,105 +189,338 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="提示：在手机网页中可配置 NAS go2rtc、切换内置模式、框选画面变动报警区域、调节悬浮窗位置大小。"
+                android:lineSpacingExtra="2dp"
+                android:text="提示：报警自动弹出时，可直接按遥控器返回键收起，或点「一键关闭监控」停止提醒。"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- 右侧：操作按钮 + 摄像头列表 -->
+        <!-- 右侧：浮窗控制面板 + 系统工具栏 + 摄像头列表 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <!-- 快捷功能栏 -->
+            <!-- 面板 1：浮窗模式 & 监控快捷控制（与手机网页端主页对齐） -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                android:orientation="horizontal">
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/tv_panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp">
 
-                <Button
-                    android:id="@+id/btnToggleOverlay"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginEnd="10dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/tv_card_bg"
-                    android:focusable="true"
-                    android:text="开启悬浮窗"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="浮窗模式"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <!-- 第 1 排：显示窗口 / 隐身守护 / 关闭窗口 / 重连画面 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnModeShow"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="显示窗口"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnModeStealth"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="隐身守护"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnModeClose"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="关闭窗口"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnReconnect"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="0.8"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="重连"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="监控开关与快捷调节"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <!-- 第 2 排：动作监控 / 声音HA监控 / 拾音开关 / 四角换位 / 尺寸切换 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnQuickMotion"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="动作：关"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnQuickAudio"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1.25"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="声音/HA：关"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnToggleVolume"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="拾音：静音"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnCycleCorner"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="0.95"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="位置：左上"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnCycleSize"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_weight="0.95"
+                        android:background="@drawable/tv_btn_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="尺寸：26%"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 第 3 排：系统与维护工具栏 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:orientation="horizontal">
 
                 <Button
                     android:id="@+id/btnRefreshStreams"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginEnd="10dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:background="@drawable/tv_card_bg"
+                    android:background="@drawable/tv_btn_bg"
                     android:focusable="true"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:stateListAnimator="@null"
                     android:text="刷新摄像头"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                    android:textAllCaps="false"
+                    android:textColor="#CBD5E1"
+                    android:textSize="12sp" />
 
                 <Button
                     android:id="@+id/btnSwitchMode"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginEnd="10dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/tv_card_bg"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1.15"
+                    android:background="@drawable/tv_btn_bg"
                     android:focusable="true"
-                    android:text="模式：NAS"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:stateListAnimator="@null"
+                    android:text="数据源：NAS外部"
+                    android:textAllCaps="false"
+                    android:textColor="#CBD5E1"
+                    android:textSize="12sp" />
 
                 <Button
                     android:id="@+id/btnToggleBoot"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginEnd="10dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:background="@drawable/tv_card_bg"
+                    android:background="@drawable/tv_btn_bg"
                     android:focusable="true"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:stateListAnimator="@null"
                     android:text="开机自启：开"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                    android:textAllCaps="false"
+                    android:textColor="#CBD5E1"
+                    android:textSize="12sp" />
 
                 <Button
                     android:id="@+id/btnTestAlert"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/tv_card_bg"
+                    android:layout_height="38dp"
+                    android:layout_weight="0.85"
+                    android:background="@drawable/tv_btn_bg"
                     android:focusable="true"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:stateListAnimator="@null"
                     android:text="测试报警"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                    android:textAllCaps="false"
+                    android:textColor="#CBD5E1"
+                    android:textSize="12sp" />
             </LinearLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
-                android:text="摄像头列表（方向键选择，确认键切换小窗播放）"
-                android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
-
-            <ScrollView
+            <!-- 面板 2：摄像头列表 -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:fillViewport="true">
+                android:background="@drawable/tv_panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp">
 
                 <LinearLayout
-                    android:id="@+id/layoutCameraList"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical" />
-            </ScrollView>
+                    android:layout_marginBottom="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="摄像头 / 码流列表"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvCameraCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="0 个"
+                        android:textColor="@color/accent"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="方向键选择 · 确认键切换播放"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <ScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:fillViewport="true">
+
+                    <LinearLayout
+                        android:id="@+id/layoutCameraList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </ScrollView>
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

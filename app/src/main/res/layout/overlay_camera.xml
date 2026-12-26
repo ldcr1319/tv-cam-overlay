@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.tvcam.overlay.overlay.OverlayRootFrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/overlayRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -31,6 +31,7 @@
         android:textColor="#FFFFFF"
         android:textSize="13sp" />
 
+    <!-- 日常底部状态栏 -->
     <LinearLayout
         android:id="@+id/layoutOverlayBottomBar"
         android:layout_width="match_parent"
@@ -62,4 +63,85 @@
             android:textColor="#38BDF8"
             android:textSize="11sp" />
     </LinearLayout>
-</FrameLayout>
+
+    <!-- 报警自动弹出时的遥控器快捷操作条 -->
+    <LinearLayout
+        android:id="@+id/layoutOverlayActionBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#E60B1120"
+        android:gravity="center_vertical|end"
+        android:orientation="horizontal"
+        android:paddingLeft="12dp"
+        android:paddingTop="8dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvOverlayActionHint"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="报警自动弹出 · 方向键选择，返回键收起"
+            android:textColor="#CBD5E1"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnOverlayDismiss"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@drawable/tv_btn_active_blue"
+            android:focusable="true"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:stateListAnimator="@null"
+            android:text="收起本次"
+            android:textAllCaps="false"
+            android:textColor="#F8FAFC"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnOverlayShrink"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/tv_btn_bg"
+            android:focusable="true"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:stateListAnimator="@null"
+            android:text="缩回小窗"
+            android:textAllCaps="false"
+            android:textColor="#F8FAFC"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnOverlayDisableAll"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/tv_btn_danger"
+            android:focusable="true"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:stateListAnimator="@null"
+            android:text="一键关闭监控"
+            android:textAllCaps="false"
+            android:textColor="#FEE2E2"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</com.tvcam.overlay.overlay.OverlayRootFrameLayout>

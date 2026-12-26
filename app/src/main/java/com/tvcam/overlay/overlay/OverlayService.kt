@@ -78,6 +78,9 @@ class OverlayService : Service() {
             },
             onRoiAlert = { title, message, _ ->
                 recordAlert("roi", title, message)
+            },
+            onDisableAllMonitoring = {
+                disableAllMonitoringAndClose()
             }
         ).apply {
             defaultBannerBgColor = configStore.get().alertBannerBgColor
@@ -456,6 +459,29 @@ class OverlayService : Service() {
         if (cfg.sourceMode == SourceMode.BUILTIN_GO2RTC && cfg.builtinAutoStopOnClose) {
             ioExecutor.execute { builtinGo2Rtc.stop() }
         }
+        notifyListeners()
+    }
+
+    /**
+     * 报警弹窗「一键关闭监控」：关闭悬浮窗并同时关闭动作监控与声音/HA监控总开关，弹出清晰提示告知后续开启方式。
+     */
+    fun disableAllMonitoringAndClose() {
+        val updated = configStore.update { cfg ->
+            cfg.copy(
+                roi = cfg.roi.copy(enabled = false).normalized(),
+                audioMonitor = cfg.audioMonitor.copy(enabled = false).normalized()
+            )
+        }
+        overlayController.updateRoiConfig(updated.roi)
+        closeOverlay()
+        syncAudioMonitorState()
+        overlayController.showAlertBanner(
+            title = "已关闭悬浮窗与监控提醒",
+            message = "动作监控与声音/HA推送均已关闭，后续需要请在手机网页端或电视「电视小窗」App 中重新开启",
+            bannerSec = 6,
+            playSound = false,
+            bgColorHex = "#E61E293B"
+        )
         notifyListeners()
     }
 

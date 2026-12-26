@@ -22,6 +22,7 @@ import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.TextView
 import com.tvcam.overlay.R
 import com.tvcam.overlay.model.AppConfig
@@ -44,7 +45,8 @@ import java.util.concurrent.TimeUnit
 class OverlayController(
     private val context: Context,
     private val onStateChange: () -> Unit,
-    private val onRoiAlert: (title: String, message: String, changeRatio: Float) -> Unit
+    private val onRoiAlert: (title: String, message: String, changeRatio: Float) -> Unit,
+    private val onDisableAllMonitoring: () -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val copyThread = HandlerThread("pixel-copy-worker").apply { start() }
@@ -61,6 +63,11 @@ class OverlayController(
     private var bottomBar: View? = null
     private var tvTitle: TextView? = null
     private var tvStatus: TextView? = null
+    private var actionBar: View? = null
+    private var tvActionHint: TextView? = null
+    private var btnActionDismiss: Button? = null
+    private var btnActionShrink: Button? = null
+    private var btnActionDisableAll: Button? = null
 
     private var alertBannerView: View? = null
     private var hideBannerRunnable: Runnable? = null
@@ -106,6 +113,7 @@ class OverlayController(
     @Volatile
     var defaultBannerBgColor: String = AppConfig.DEFAULT_ALERT_BG_COLOR
     private var openedByAutoAlert = false
+    private var showAlertActions = false
     private var activeVolumeOverride: Int? = null
     private var activeSizeOverridePercent: Int? = null
     private var activeCenterOverride: Boolean = false
@@ -183,6 +191,7 @@ class OverlayController(
                     stealthMonitorMode = true
                     isStealthHidden = true
                     openedByAutoAlert = false
+                    showAlertActions = false
                     activeVolumeOverride = null
                     activeSizeOverridePercent = null
                     activeCenterOverride = false
@@ -195,6 +204,7 @@ class OverlayController(
                     // - 若原本手动开着：若带了临时放大/音量覆盖，到期仅恢复原尺寸音量，不误关窗口
                     val wasVisibleManual = wasAlreadyShowing && !isStealthHidden && !openedByAutoAlert && !stealthMonitorMode
                     isStealthHidden = false
+                    showAlertActions = true
                     if (volumeOverride != null) {
                         activeVolumeOverride = volumeOverride.coerceIn(0, 150)
                     }
@@ -218,6 +228,7 @@ class OverlayController(
                     stealthMonitorMode = false
                     isStealthHidden = false
                     openedByAutoAlert = false
+                    showAlertActions = false
                     activeVolumeOverride = null
                     activeSizeOverridePercent = null
                     activeCenterOverride = false
@@ -255,6 +266,7 @@ class OverlayController(
             cancelReconnect()
             mainHandler.removeCallbacks(motionPollRunnable)
             openedByAutoAlert = false
+            showAlertActions = false
             stealthMonitorMode = false
             isStealthHidden = false
             activeVolumeOverride = null
@@ -278,6 +290,11 @@ class OverlayController(
             bottomBar = null
             tvTitle = null
             tvStatus = null
+            actionBar = null
+            tvActionHint = null
+            btnActionDismiss = null
+            btnActionShrink = null
+            btnActionDisableAll = null
             playerStateText = "未开启"
             motionDetector.reset()
             sustainedMotionStartMs = 0L
@@ -510,6 +527,11 @@ class OverlayController(
         overlayParams = null
         textureView = null
         surfaceView = null
+        actionBar = null
+        tvActionHint = null
+        btnActionDismiss = null
+        btnActionShrink = null
+        btnActionDisableAll = null
         createOverlayWindow()
         onStateChange()
     }
@@ -523,6 +545,26 @@ class OverlayController(
         bottomBar = view.findViewById(R.id.layoutOverlayBottomBar)
         tvTitle = view.findViewById(R.id.tvOverlayTitle)
         tvStatus = view.findViewById(R.id.tvOverlayStatus)
+        actionBar = view.findViewById(R.id.layoutOverlayActionBar)
+        tvActionHint = view.findViewById(R.id.tvOverlayActionHint)
+        btnActionDismiss = view.findViewById(R.id.btnOverlayDismiss)
+        btnActionShrink = view.findViewById(R.id.btnOverlayShrink)
+        btnActionDisableAll = view.findViewById(R.id.btnOverlayDisableAll)
+
+        (view as? OverlayRootFrameLayout)?.onBackKeyPressed = {
+            if (showAlertActions && !isStealthHidden) {
+                dismissAlertPopupInternal()
+                true
+            } else {
+                false
+            }
+        }
+        btnActionDismiss?.setOnClickListener { dismissAlertPopupInternal() }
+        btnActionShrink?.setOnClickListener { shrinkAlertToCornerInternal() }
+        btnActionDisableAll?.setOnClickListener {
+            showAlertActions = false
+            onDisableAllMonitoring()
+        }
 
         // 始终遵循用户选择的渲染器（TCL Q10G Pro 实测需 SurfaceView + 硬解），隐身时靠移出屏幕外隐藏
         activeUsingSurfaceView = currentOverlayConfig.useSurfaceView
@@ -889,19 +931,46 @@ class OverlayController(
     }
 
     private fun revealFromStealthForMotion() {
-        val wasHidden = isStealthHidden
         isStealthHidden = false
+        showAlertActions = true
         val popupVol = currentRoiConfig.popupVolume.coerceIn(0, 150)
         activeVolumeOverride = popupVol
         playerStateText = "播放中"
 
         // 视频流全程未断开、无需重连：直接把窗口移回屏幕可见位置并 alpha=1，0 延迟秒出画面！
         // 声音通过 onStateChange() 触发独立 AudioTrack 同步出声。
-        if (wasHidden) {
+        applyLayoutParamsInternal()
+        applyOverlayUiInternal()
+        scheduleAutoReturnOrClose(currentRoiConfig.popupDurationSec)
+        onStateChange()
+    }
+
+    private fun dismissAlertPopupInternal() {
+        cancelAutoClose()
+        showAlertActions = false
+        if (stealthMonitorMode && currentRoiConfig.autoPopupOnMotion && currentRoiConfig.enabled) {
+            returnToStealthInternal()
+        } else if (openedByAutoAlert) {
+            hide()
+        } else {
+            activeSizeOverridePercent = null
+            activeCenterOverride = false
+            activeVolumeOverride = null
             applyLayoutParamsInternal()
             applyOverlayUiInternal()
+            onStateChange()
         }
-        scheduleAutoReturnOrClose(currentRoiConfig.popupDurationSec)
+    }
+
+    private fun shrinkAlertToCornerInternal() {
+        cancelAutoClose()
+        showAlertActions = false
+        openedByAutoAlert = false
+        stealthMonitorMode = false
+        activeSizeOverridePercent = null
+        activeCenterOverride = false
+        applyLayoutParamsInternal()
+        applyOverlayUiInternal()
         onStateChange()
     }
 
@@ -923,6 +992,7 @@ class OverlayController(
         cancelAutoClose()
         val task = Runnable {
             if (!isShowing || isStealthHidden) return@Runnable
+            showAlertActions = false
             activeSizeOverridePercent = null
             activeCenterOverride = false
             activeVolumeOverride = null
@@ -936,6 +1006,7 @@ class OverlayController(
 
     private fun returnToStealthInternal() {
         isStealthHidden = true
+        showAlertActions = false
         activeVolumeOverride = null
         activeSizeOverridePercent = null
         activeCenterOverride = false
@@ -984,13 +1055,21 @@ class OverlayController(
         val effectivePosX = if (activeCenterOverride) 0.5f else cfg.posX
         val effectivePosY = if (activeCenterOverride) 0.5f else cfg.posY
 
+        val flags = if (showAlertActions) {
+            // 报警自动弹出时临时允许遥控器焦点，方便直接用方向键/确认键/返回键操控底部按钮
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        }
+
         return WindowManager.LayoutParams(
             width,
             height,
             overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            flags,
             PixelFormat.OPAQUE
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -1016,7 +1095,54 @@ class OverlayController(
     private fun applyOverlayUiInternal() {
         overlayView?.alpha = if (isStealthHidden) 0f else 1f
         tvTitle?.text = currentCamera?.name ?: "摄像头"
-        bottomBar?.visibility = if (currentOverlayConfig.showBottomBar && !isStealthHidden) View.VISIBLE else View.GONE
+        val showActionsNow = showAlertActions && !isStealthHidden
+        bottomBar?.visibility = if (currentOverlayConfig.showBottomBar && !isStealthHidden && !showActionsNow) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        actionBar?.visibility = if (showActionsNow) View.VISIBLE else View.GONE
+
+        if (showActionsNow) {
+            val isZoomed = activeSizeOverridePercent != null
+            val effectivePct = activeSizeOverridePercent ?: currentOverlayConfig.sizePercent
+            val isBig = effectivePct >= 50
+            val density = context.resources.displayMetrics.density
+
+            tvActionHint?.visibility = if (isBig) View.VISIBLE else View.GONE
+            if (isBig) {
+                tvActionHint?.text = if (isZoomed) {
+                    "持续声音大屏提醒 · 方向键选择操作（返回键收起）"
+                } else {
+                    "报警自动弹出 · 方向键选择操作（返回键收起）"
+                }
+            }
+
+            btnActionShrink?.visibility = if (isZoomed) View.VISIBLE else View.GONE
+            btnActionDismiss?.text = if (isBig) "收起本次" else "收起(返回)"
+            btnActionDisableAll?.text = if (isBig) "一键关闭监控" else "关闭监控"
+
+            val btnHeight = ((if (isBig) 38f else 28f) * density).toInt()
+            val hPad = ((if (isBig) 14f else 9f) * density).toInt()
+            val textSp = if (isBig) 13f else 11f
+            listOfNotNull(btnActionDismiss, btnActionShrink, btnActionDisableAll).forEach { btn ->
+                btn.layoutParams = btn.layoutParams.apply { height = btnHeight }
+                btn.setPadding(hPad, 0, hPad, 0)
+                btn.textSize = textSp
+            }
+
+            val barPadH = ((if (isBig) 14f else 8f) * density).toInt()
+            val barPadV = ((if (isBig) 9f else 5f) * density).toInt()
+            actionBar?.setPadding(barPadH, barPadV, barPadH, barPadV)
+
+            val anyFocused = btnActionDismiss?.hasFocus() == true ||
+                btnActionShrink?.hasFocus() == true ||
+                btnActionDisableAll?.hasFocus() == true
+            if (!anyFocused) {
+                overlayView?.post { btnActionDismiss?.requestFocus() }
+            }
+        }
+
         if (playerStateText == "播放中" || playerStateText == "静默守望中") {
             tvStatus?.text = buildPlayingBadge()
         }
