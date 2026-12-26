@@ -72,5 +72,22 @@ class AlertPayloadParserTest {
 
         val payload = AlertPayload.fromJson(JSONObject("""{"title":"t","message":"m","bgColor":"#cc15803d"}"""))
         assertEquals("#CC15803D", payload.bgColor)
+        assertFalse(payload.force)
+
+        val forced = AlertPayload.fromJson(JSONObject("""{"title":"t","message":"m","force":true}"""))
+        assertTrue(forced.force)
+    }
+
+    @Test
+    fun appConfig_preservesEmptyExternalUrlAndCredentials() {
+        val cfg = AppConfig(
+            externalGo2RtcUrl = "",
+            externalGo2RtcUsername = "admin",
+            externalGo2RtcPassword = "p@ss word"
+        )
+        val roundTrip = AppConfig.fromJson(cfg.toJson())
+        assertEquals("", roundTrip.externalGo2RtcUrl)
+        assertEquals("admin", roundTrip.externalGo2RtcUsername)
+        assertEquals("p@ss word", roundTrip.externalGo2RtcPassword)
     }
 }

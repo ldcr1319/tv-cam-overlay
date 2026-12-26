@@ -250,6 +250,8 @@ data class AudioMonitorConfig(
 data class AppConfig(
     val sourceMode: SourceMode = SourceMode.EXTERNAL_GO2RTC,
     val externalGo2RtcUrl: String = "http://192.168.1.2:1984",
+    val externalGo2RtcUsername: String = "",
+    val externalGo2RtcPassword: String = "",
     val externalRtspPort: Int = 8554,
     val builtinAutoStopOnClose: Boolean = false,
     val activeCameraId: String = "",
@@ -271,6 +273,8 @@ data class AppConfig(
         return JSONObject()
             .put("sourceMode", sourceMode.value)
             .put("externalGo2RtcUrl", externalGo2RtcUrl)
+            .put("externalGo2RtcUsername", externalGo2RtcUsername)
+            .put("externalGo2RtcPassword", externalGo2RtcPassword)
             .put("externalRtspPort", externalRtspPort)
             .put("builtinAutoStopOnClose", builtinAutoStopOnClose)
             .put("activeCameraId", activeCameraId)
@@ -314,6 +318,8 @@ data class AppConfig(
             return AppConfig(
                 sourceMode = SourceMode.fromValue(obj.optString("sourceMode", "external")),
                 externalGo2RtcUrl = obj.optString("externalGo2RtcUrl", "http://192.168.1.2:1984").trim(),
+                externalGo2RtcUsername = obj.optString("externalGo2RtcUsername", "").trim(),
+                externalGo2RtcPassword = obj.optString("externalGo2RtcPassword", ""),
                 externalRtspPort = obj.optInt("externalRtspPort", 8554).coerceIn(1, 65535),
                 builtinAutoStopOnClose = obj.optBoolean("builtinAutoStopOnClose", false),
                 activeCameraId = obj.optString("activeCameraId", ""),
@@ -343,7 +349,8 @@ data class AlertPayload(
     val sound: Boolean = true,
     val volume: Int? = null,
     val bgColor: String? = null,
-    val pauseTv: Boolean = false
+    val pauseTv: Boolean = false,
+    val force: Boolean = false
 ) {
     companion object {
         fun fromJson(obj: JSONObject): AlertPayload {
@@ -381,7 +388,8 @@ data class AlertPayload(
                 sound = obj.optBoolean("sound", true),
                 volume = volume,
                 bgColor = bgColorRaw,
-                pauseTv = obj.optBoolean("pauseTv", false)
+                pauseTv = obj.optBoolean("pauseTv", false),
+                force = obj.optBoolean("force", false)
             )
         }
     }

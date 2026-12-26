@@ -33,6 +33,8 @@ class RtspAudioMonitor(
     @Volatile
     private var running = false
     @Volatile
+    private var generation = 0L
+    @Volatile
     private var currentUrl: String? = null
     @Volatile
     private var workerThread: Thread? = null
@@ -58,25 +60,29 @@ class RtspAudioMonitor(
     var receivedRtpPackets: Long = 0L
         private set
 
+    @Synchronized
     fun start(rtspUrl: String) {
         if (running && currentUrl == rtspUrl) return
         stop()
         currentUrl = rtspUrl
         running = true
+        val myGen = ++generation
         decodedPcmChunks = 0L
         receivedRtpPackets = 0L
         analyzer.reset()
         statusText = "正在连接音频流..."
 
-        val t = Thread { runLoop(rtspUrl) }
+        val t = Thread { runLoop(rtspUrl, myGen) }
         t.name = "rtsp-audio-monitor"
         t.isDaemon = true
         workerThread = t
         t.start()
     }
 
+    @Synchronized
     fun stop() {
         running = false
+        generation++
         currentUrl = null
         currentLevel = 0
         decodedPcmChunks = 0L
@@ -96,12 +102,12 @@ class RtspAudioMonitor(
 
     fun hasHealthyPcmOutput(): Boolean = running && decodedPcmChunks > 0L
 
-    private fun runLoop(rtspUrl: String) {
-        while (running) {
+    private fun runLoop(rtspUrl: String, myGen: Long) {
+        while (running && generation == myGen) {
             try {
-                streamAudioOnce(rtspUrl)
+                streamAudioOnce(rtspUrl, myGen)
             } catch (e: Exception) {
-                if (!running) break
+                if (!running || generation != myGen) break
                 statusText = "音频重连中: ${e.message ?: "连接断开"}"
                 currentLevel = 0
                 decodedPcmChunks = 0L
@@ -127,7 +133,7 @@ class RtspAudioMonitor(
 
     private class PcmOutputMeta(var sampleRate: Int, var channels: Int)
 
-    private fun streamAudioOnce(rtspUrl: String) {
+    private fun streamAudioOnce(rtspUrl: String, myGen: Long) {
         val uri = URI.create(rtspUrl)
         val host = uri.host ?: throw IllegalArgumentException("无效 RTSP 主机")
         val port = if (uri.port > 0) uri.port else 554
@@ -251,7 +257,7 @@ class RtspAudioMonitor(
             val bufferInfo = MediaCodec.BufferInfo()
             var ptsUs = 0L
 
-            while (running) {
+            while (running && generation == myGen) {
                 val now = System.currentTimeMillis()
                 if (now - lastKeepAliveMs >= 25_000L && !sessionId.isNullOrEmpty()) {
                     lastKeepAliveMs = now
@@ -316,7 +322,7 @@ class RtspAudioMonitor(
                         }
 
                         val cfg = configProvider()
-                        if (cfg.enabled) {
+                        if (cfg.enabled && running && generation == myGen) {
                             pcmWindow.write(pcmChunk)
                             val ts = System.currentTimeMillis()
                             if (ts - lastEmitMs >= 200L && pcmWindow.size() >= 320) {
@@ -327,13 +333,15 @@ class RtspAudioMonitor(
                                 val level = AudioLevelAnalyzer.pcm16LeToLevel(pcmBytes)
                                 currentLevel = level
                                 val decision = analyzer.feedLevel(level, cfg, ts)
-                                if (decision.sustainedTriggered) {
-                                    onSustainedSound(
-                                        level,
-                                        (decision.activeDurationMs / 1000L).toInt().coerceAtLeast(cfg.sustainedSec)
-                                    )
-                                } else if (decision.soundDetected) {
-                                    onSoundAlert(level)
+                                if (configProvider().enabled && running && generation == myGen) {
+                                    if (decision.sustainedTriggered) {
+                                        onSustainedSound(
+                                            level,
+                                            (decision.activeDurationMs / 1000L).toInt().coerceAtLeast(cfg.sustainedSec)
+                                        )
+                                    } else if (decision.soundDetected) {
+                                        onSoundAlert(level)
+                                    }
                                 }
                             }
                         } else {

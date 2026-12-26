@@ -190,11 +190,13 @@ class LocalWebServer(
         val cur = service.configStore.get()
         val mode = if (body.has("sourceMode")) SourceMode.fromValue(body.optString("sourceMode")) else cur.sourceMode
         val extUrl = if (body.has("externalGo2RtcUrl")) body.optString("externalGo2RtcUrl") else null
+        val extUser = if (body.has("externalGo2RtcUsername")) body.optString("externalGo2RtcUsername") else null
+        val extPass = if (body.has("externalGo2RtcPassword")) body.optString("externalGo2RtcPassword") else null
         val rtspPort = if (body.has("externalRtspPort")) body.optInt("externalRtspPort", cur.externalRtspPort) else null
         val autoStop = if (body.has("builtinAutoStopOnClose")) body.optBoolean("builtinAutoStopOnClose") else null
         val autoBoot = if (body.has("autoStartOnBoot")) body.optBoolean("autoStartOnBoot") else null
 
-        val updated = service.updateSourceSettings(mode, extUrl, rtspPort, autoStop, autoBoot)
+        val updated = service.updateSourceSettings(mode, extUrl, rtspPort, autoStop, autoBoot, extUser, extPass)
         return okJson(JSONObject().put("config", updated.toJson()))
     }
 
@@ -285,10 +287,15 @@ class LocalWebServer(
         val body = readJsonBody(session)
         val payload = AlertPayload.fromJson(body)
         val res = service.triggerWebhookAlert(payload)
-        return if (res.isSuccess) {
-            okJson(JSONObject().put("triggered", true))
-        } else {
-            okJson(
+        return when {
+            res.isSuccess && res.getOrNull() == false -> okJson(
+                JSONObject()
+                    .put("triggered", false)
+                    .put("ignored", true)
+                    .put("reason", "声音/HA 监控开关已关闭，已忽略本次推送")
+            )
+            res.isSuccess -> okJson(JSONObject().put("triggered", true))
+            else -> okJson(
                 JSONObject()
                     .put("triggered", true)
                     .put("warning", res.exceptionOrNull()?.message ?: "")

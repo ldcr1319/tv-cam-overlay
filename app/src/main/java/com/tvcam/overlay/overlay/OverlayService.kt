@@ -190,6 +190,13 @@ class OverlayService : Service() {
 
     fun refreshCamerasSync(): Result<List<CameraItem>> {
         val cfg = configStore.get()
+        if (cfg.sourceMode == SourceMode.EXTERNAL_GO2RTC && cfg.externalGo2RtcUrl.isBlank()) {
+            cachedGo2RtcCameras = emptyList()
+            lastSyncError = null
+            notifyListeners()
+            return Result.success(getAllCameras())
+        }
+
         if (cfg.sourceMode == SourceMode.BUILTIN_GO2RTC && !builtinGo2Rtc.isRunning()) {
             val startRes = builtinGo2Rtc.start()
             if (startRes.isFailure) {
@@ -202,7 +209,16 @@ class OverlayService : Service() {
 
         val baseUrl = getEffectiveGo2RtcBaseUrl(cfg)
         val rtspPort = getEffectiveRtspPort(cfg)
-        val result = Go2RtcClient.fetchStreams(baseUrl, rtspPort)
+        val result = if (cfg.sourceMode == SourceMode.EXTERNAL_GO2RTC) {
+            Go2RtcClient.fetchStreams(
+                baseUrl = baseUrl,
+                rtspPort = rtspPort,
+                username = cfg.externalGo2RtcUsername,
+                password = cfg.externalGo2RtcPassword
+            )
+        } else {
+            Go2RtcClient.fetchStreams(baseUrl, rtspPort)
+        }
         if (result.isSuccess) {
             cachedGo2RtcCameras = result.getOrDefault(emptyList())
             lastSyncError = null
@@ -400,6 +416,7 @@ class OverlayService : Service() {
     private fun handleSoundAlert(level: Int) {
         val cfg = configStore.get()
         val audioCfg = cfg.audioMonitor
+        if (!audioCfg.enabled) return
         val msg = "${audioCfg.alertMessage}（响度 $level / 阈值 ${audioCfg.threshold}）"
         recordAlert("audio", audioCfg.alertTitle, msg)
         if (audioCfg.autoPopupOnSound) {
@@ -420,6 +437,7 @@ class OverlayService : Service() {
     }
 
     private fun handleSustainedSound(level: Int, durationSec: Int) {
+        if (!configStore.get().audioMonitor.enabled) return
         triggerSustainedSoundAction(level, durationSec, isTest = false)
     }
 
@@ -498,12 +516,16 @@ class OverlayService : Service() {
         externalUrl: String?,
         externalRtspPort: Int?,
         builtinAutoStopOnClose: Boolean?,
-        autoStartOnBoot: Boolean?
+        autoStartOnBoot: Boolean?,
+        externalUsername: String? = null,
+        externalPassword: String? = null
     ): AppConfig {
         val updated = configStore.update { cfg ->
             cfg.copy(
                 sourceMode = mode,
-                externalGo2RtcUrl = externalUrl?.trim()?.ifEmpty { cfg.externalGo2RtcUrl } ?: cfg.externalGo2RtcUrl,
+                externalGo2RtcUrl = externalUrl?.trim() ?: cfg.externalGo2RtcUrl,
+                externalGo2RtcUsername = externalUsername?.trim() ?: cfg.externalGo2RtcUsername,
+                externalGo2RtcPassword = externalPassword ?: cfg.externalGo2RtcPassword,
                 externalRtspPort = externalRtspPort?.coerceIn(1, 65535) ?: cfg.externalRtspPort,
                 builtinAutoStopOnClose = builtinAutoStopOnClose ?: cfg.builtinAutoStopOnClose,
                 autoStartOnBoot = autoStartOnBoot ?: cfg.autoStartOnBoot
@@ -547,8 +569,16 @@ class OverlayService : Service() {
         return TvPlaybackPauser.pauseIfPlaying(this, selfAudio)
     }
 
-    fun triggerWebhookAlert(payload: AlertPayload): Result<Unit> {
+    /**
+     * 处理 HA / 外部 Webhook 报警推送。
+     * 与「声音监控」共用总开关（cfg.audioMonitor.enabled）：开关关闭时直接拦截，不弹横幅、不出声、不弹窗口、不暂停电视。
+     * 返回 Result.success(true) 表示已触发，Result.success(false) 表示被总开关拦截。
+     */
+    fun triggerWebhookAlert(payload: AlertPayload): Result<Boolean> {
         val cfg = configStore.get()
+        if (!payload.force && !cfg.audioMonitor.enabled) {
+            return Result.success(false)
+        }
         recordAlert("webhook", payload.title, payload.message)
         overlayController.showAlertBanner(
             title = payload.title,
@@ -611,7 +641,7 @@ class OverlayService : Service() {
             }
         }
         notifyListeners()
-        return Result.success(Unit)
+        return Result.success(true)
     }
 
     fun getAlertHistory(): List<AlertRecord> {

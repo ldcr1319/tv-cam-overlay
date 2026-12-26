@@ -185,7 +185,7 @@
   .field { margin-bottom: 12px; }
   .field:last-child { margin-bottom: 0; }
   .field label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; color: var(--muted); }
-  input[type="text"], input[type="number"], textarea, select {
+  input[type="text"], input[type="password"], input[type="number"], textarea, select {
     width: 100%; background: var(--input-bg); border: 1px solid var(--border);
     color: var(--text); border-radius: 9px; padding: 9px 11px; font-size: 14px;
   }
@@ -310,7 +310,7 @@
       </div>
       <div class="row" style="margin-top:9px;">
         <button id="btnQuickMotion" class="btn sm" onclick="quickToggleMotion()">动作监控：关</button>
-        <button id="btnQuickAudio" class="btn sm" onclick="quickToggleAudio()">声音监控：关</button>
+        <button id="btnQuickAudio" class="btn sm" onclick="quickToggleAudio()">声音/HA监控：关</button>
       </div>
     </div>
 
@@ -442,12 +442,12 @@
       </div>
     </details>
 
-    <!-- 2. 声音 / 宝宝叫声监控（实验性 · 纯本地） -->
+    <!-- 2. 声音 / 宝宝叫声监控（与 HA 推送共用开关） -->
     <details id="grpAudioMonitor" class="group">
-      <summary>声音 / 宝宝叫声监控（实验性）</summary>
+      <summary>声音 / 宝宝叫声监控（与 HA 共用开关）</summary>
       <div class="group-body">
         <div class="muted" style="margin-bottom:8px;">
-          直接纯本地监听摄像头实时音轨（无需小米云看家助手，几乎不占视频解码）。对着摄像头说句话即可观察下方实时响度来校准阈值。
+          纯本地监听摄像头实时音轨，同时与 Home Assistant 推送共用下方总开关：开关关闭时，即使 HA 发来推送也不会弹窗、不弹横幅、不出声。
         </div>
         <div style="display:flex; justify-content:space-between; font-size:12px;">
           <span id="audioStatusText" class="muted">状态：未开启</span>
@@ -459,7 +459,7 @@
         </div>
 
         <div class="switch-row">
-          <span>开启声音 / 叫声监控（即时生效）</span>
+          <span>开启声音监控与 HA 推送提醒（共用开关，即时生效）</span>
           <input id="chkAudioMonEnabled" type="checkbox" onchange="quickSaveAudioEnabled(this.checked)" />
         </div>
         <div class="switch-row">
@@ -629,6 +629,10 @@
       <summary>HA 看家助手与消息推送联动</summary>
       <div class="group-body">
         <div class="switch-row">
+          <span>声音 / HA 推送总开关（与声音监控共用，关闭后拦截所有 HA 推送）</span>
+          <input id="chkHaSharedEnabled" type="checkbox" onchange="quickSaveAudioEnabled(this.checked)" />
+        </div>
+        <div class="switch-row">
           <span>收到 HA / 外部推送默认自动弹出小窗</span>
           <input id="chkWhAutoOpen" type="checkbox" />
         </div>
@@ -702,13 +706,24 @@
 
         <div id="externalBox">
           <div class="field">
-            <label><span>NAS go2rtc HTTP 地址</span></label>
+            <label><span>NAS go2rtc HTTP 地址（仅用自定义 RTSP 可留空）</span></label>
             <input id="inpExtUrl" type="text" placeholder="http://192.168.1.2:1984" />
+          </div>
+          <div class="row">
+            <div class="field">
+              <label><span>go2rtc 用户名（可选，401 时填）</span></label>
+              <input id="inpExtUser" type="text" placeholder="留空表示无认证" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label><span>go2rtc 密码（可选）</span></label>
+              <input id="inpExtPass" type="password" placeholder="留空表示无认证" autocomplete="off" />
+            </div>
           </div>
           <div class="field">
             <label><span>NAS go2rtc RTSP 端口</span></label>
             <input id="inpExtRtsp" type="number" value="8554" />
           </div>
+          <div id="syncErrorHint" class="muted" style="display:none; color:var(--amber); margin-top:4px;"></div>
         </div>
 
         <div id="builtinBox" style="display:none;">
@@ -959,8 +974,19 @@ function renderLive(forceHydrateSettings = false) {
   btnQM.textContent = roiOn ? '动作监控：开' : '动作监控：关';
   btnQM.className = 'btn sm' + (roiOn ? ' pill-active' : '');
   const btnQA = document.getElementById('btnQuickAudio');
-  btnQA.textContent = audioOn ? ('声音监控：开 (' + curAudioLevel + ')') : '声音监控：关';
+  btnQA.textContent = audioOn ? ('声音/HA监控：开 (' + curAudioLevel + ')') : '声音/HA监控：关';
   btnQA.className = 'btn sm' + (audioOn ? ' pill-active' : '');
+  document.getElementById('chkAudioMonEnabled').checked = audioOn;
+  document.getElementById('chkHaSharedEnabled').checked = audioOn;
+
+  const syncErrEl = document.getElementById('syncErrorHint');
+  if (state.lastSyncError) {
+    syncErrEl.style.display = 'block';
+    syncErrEl.textContent = 'go2rtc 同步提示：' + state.lastSyncError;
+  } else {
+    syncErrEl.style.display = 'none';
+    syncErrEl.textContent = '';
+  }
 
   // 声音实时响度条
   const audioCfg = cfg.audioMonitor || {};
@@ -1071,7 +1097,9 @@ function renderLive(forceHydrateSettings = false) {
     document.getElementById('cacheVal').textContent = ov.networkCachingMs + ' ms';
 
     document.getElementById('selMode').value = cfg.sourceMode;
-    document.getElementById('inpExtUrl').value = cfg.externalGo2RtcUrl;
+    document.getElementById('inpExtUrl').value = cfg.externalGo2RtcUrl || '';
+    document.getElementById('inpExtUser').value = cfg.externalGo2RtcUsername || '';
+    document.getElementById('inpExtPass').value = cfg.externalGo2RtcPassword || '';
     document.getElementById('inpExtRtsp').value = cfg.externalRtspPort;
     document.getElementById('chkAutoStop').checked = !!cfg.builtinAutoStopOnClose;
     document.getElementById('chkAutoBoot').checked = !!cfg.autoStartOnBoot;
@@ -1257,7 +1285,7 @@ async function quickToggleAudio() {
 
 async function quickSaveAudioEnabled(enabled) {
   const res = await apiPost('/api/audio-monitor', { enabled });
-  toast(res.ok ? (enabled ? '已开启纯本地声音监控' : '已关闭声音监控') : (res.error || '保存失败'));
+  toast(res.ok ? (enabled ? '已开启声音监控与 HA 推送提醒' : '已关闭声音监控与 HA 推送提醒（HA 推送不弹出）') : (res.error || '保存失败'));
   loadStatus(true);
 }
 
@@ -1406,7 +1434,8 @@ async function sendTestAlert() {
     autoOpenOverlay: false,
     bannerSec: +document.getElementById('inpRoiBanner').value || 6,
     bgColor: argb,
-    sound: document.getElementById('chkRoiSound').checked
+    sound: document.getElementById('chkRoiSound').checked,
+    force: true
   });
   toast('已向电视发送测试横幅');
   loadStatus(false);
@@ -1425,7 +1454,11 @@ async function sendTestWebhookPopup() {
     bannerSec: 6,
     sound: true
   });
-  toast(res.warning ? ('已弹横幅，小窗提示：' + res.warning) : '已触发模拟报警与自动有声小窗');
+  if (res.ignored) {
+    toast(res.reason || '声音/HA 监控开关已关闭，已拦截本次推送');
+  } else {
+    toast(res.warning ? ('已弹横幅，小窗提示：' + res.warning) : '已触发模拟报警与自动有声小窗');
+  }
   loadStatus(false);
 }
 
@@ -1441,6 +1474,8 @@ async function saveSettings() {
   const payload = {
     sourceMode: document.getElementById('selMode').value,
     externalGo2RtcUrl: document.getElementById('inpExtUrl').value.trim(),
+    externalGo2RtcUsername: document.getElementById('inpExtUser').value.trim(),
+    externalGo2RtcPassword: document.getElementById('inpExtPass').value,
     externalRtspPort: +document.getElementById('inpExtRtsp').value || 8554,
     builtinAutoStopOnClose: document.getElementById('chkAutoStop').checked,
     autoStartOnBoot: document.getElementById('chkAutoBoot').checked

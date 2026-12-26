@@ -122,7 +122,13 @@ class MainActivity : AppCompatActivity() {
             val svc = OverlayService.instance ?: return@setOnClickListener
             Toast.makeText(this, "正在刷新摄像头列表...", Toast.LENGTH_SHORT).show()
             svc.refreshCamerasAsync {
-                mainHandler.post { renderUi() }
+                mainHandler.post {
+                    renderUi()
+                    val err = svc.lastSyncError
+                    if (!err.isNullOrBlank() && svc.getAllCameras().isNotEmpty()) {
+                        Toast.makeText(this, "go2rtc 同步提示：$err", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         }
 
@@ -156,7 +162,8 @@ class MainActivity : AppCompatActivity() {
                     message = "文字横幅与提示音正常，可随时联动小米看家助手与画面区域变动检测",
                     autoOpenOverlay = false,
                     bannerSec = 5,
-                    sound = true
+                    sound = true,
+                    force = true
                 )
             )
         }
@@ -208,9 +215,11 @@ class MainActivity : AppCompatActivity() {
     private fun renderCameraCards(cameras: List<CameraItem>, activeId: String?, syncError: String?) {
         layoutCameraList.removeAllViews()
 
-        if (!syncError.isNullOrBlank()) {
+        // 当已有可用摄像头（例如已配置自定义 RTSP）时，不在电视主界面弹出干扰性的 go2rtc 同步错误提示；
+        // 详细同步状态可在手机网页「设置 → 数据源」或点击「刷新列表」时查看。
+        if (cameras.isEmpty() && !syncError.isNullOrBlank()) {
             val errView = TextView(this).apply {
-                text = "go2rtc 连接提示：$syncError（请在手机网页检查 NAS 地址或启动内置服务）"
+                text = "go2rtc 连接提示：$syncError"
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_amber))
                 textSize = 13f
                 setPadding(16, 12, 16, 12)
