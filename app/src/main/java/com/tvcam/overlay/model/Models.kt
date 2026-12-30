@@ -256,6 +256,9 @@ data class AppConfig(
     val builtinAutoStopOnClose: Boolean = false,
     val activeCameraId: String = "",
     val autoStartOnBoot: Boolean = true,
+    val autoStealthOnBoot: Boolean = false,
+    val autoSoundHaOnBoot: Boolean = false,
+    val autoMotionOnBoot: Boolean = false,
     val webPort: Int = 8088,
     val uiTheme: String = "dark", // "dark" | "light"
     val alertBannerBgColor: String = DEFAULT_ALERT_BG_COLOR,
@@ -279,6 +282,9 @@ data class AppConfig(
             .put("builtinAutoStopOnClose", builtinAutoStopOnClose)
             .put("activeCameraId", activeCameraId)
             .put("autoStartOnBoot", autoStartOnBoot)
+            .put("autoStealthOnBoot", autoStealthOnBoot)
+            .put("autoSoundHaOnBoot", autoSoundHaOnBoot)
+            .put("autoMotionOnBoot", autoMotionOnBoot)
             .put("webPort", webPort)
             .put("uiTheme", uiTheme)
             .put("alertBannerBgColor", alertBannerBgColor)
@@ -324,6 +330,9 @@ data class AppConfig(
                 builtinAutoStopOnClose = obj.optBoolean("builtinAutoStopOnClose", false),
                 activeCameraId = obj.optString("activeCameraId", ""),
                 autoStartOnBoot = obj.optBoolean("autoStartOnBoot", true),
+                autoStealthOnBoot = obj.optBoolean("autoStealthOnBoot", false),
+                autoSoundHaOnBoot = obj.optBoolean("autoSoundHaOnBoot", false),
+                autoMotionOnBoot = obj.optBoolean("autoMotionOnBoot", false),
                 webPort = obj.optInt("webPort", 8088).coerceIn(1024, 65535),
                 uiTheme = normalizeTheme(obj.optString("uiTheme", "dark")),
                 alertBannerBgColor = normalizeHexColor(obj.optString("alertBannerBgColor", DEFAULT_ALERT_BG_COLOR)),

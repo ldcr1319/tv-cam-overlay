@@ -678,6 +678,21 @@
           <span>电视开机自启后台服务</span>
           <input id="chkAutoBoot" type="checkbox" onchange="saveSettings()" />
         </div>
+        <div class="switch-row">
+          <span>开机 / 待机唤醒自动开启「隐身守护」</span>
+          <input id="chkAutoStealthBoot" type="checkbox" onchange="saveSettings()" />
+        </div>
+        <div class="switch-row">
+          <span>开机 / 待机唤醒自动开启「声音 / HA 监控」</span>
+          <input id="chkAutoSoundHaBoot" type="checkbox" onchange="saveSettings()" />
+        </div>
+        <div class="switch-row">
+          <span>开机 / 待机唤醒自动开启「动作监控（ROI）」</span>
+          <input id="chkAutoMotionBoot" type="checkbox" onchange="saveSettings()" />
+        </div>
+        <div class="muted" style="margin-top:6px;">
+          即使之前手动关闭或点过“一键关闭监控”，冷开机或待机息屏 ≥ 10 秒后重新开电视也会自动恢复勾选的守护项（冷开机需保持上方“开机自启”开启）。
+        </div>
         <div class="field" style="margin-top:10px;">
           <label><span>网络缓冲延迟</span><span id="cacheVal">350 ms</span></label>
           <div class="stepper-row" style="margin-top:0;">
@@ -1103,6 +1118,9 @@ function renderLive(forceHydrateSettings = false) {
     document.getElementById('inpExtRtsp').value = cfg.externalRtspPort;
     document.getElementById('chkAutoStop').checked = !!cfg.builtinAutoStopOnClose;
     document.getElementById('chkAutoBoot').checked = !!cfg.autoStartOnBoot;
+    document.getElementById('chkAutoStealthBoot').checked = !!cfg.autoStealthOnBoot;
+    document.getElementById('chkAutoSoundHaBoot').checked = !!cfg.autoSoundHaOnBoot;
+    document.getElementById('chkAutoMotionBoot').checked = !!cfg.autoMotionOnBoot;
     toggleModePanels();
 
     const webhookUrl = state.webUrl + '/api/alert';
@@ -1478,7 +1496,10 @@ async function saveSettings() {
     externalGo2RtcPassword: document.getElementById('inpExtPass').value,
     externalRtspPort: +document.getElementById('inpExtRtsp').value || 8554,
     builtinAutoStopOnClose: document.getElementById('chkAutoStop').checked,
-    autoStartOnBoot: document.getElementById('chkAutoBoot').checked
+    autoStartOnBoot: document.getElementById('chkAutoBoot').checked,
+    autoStealthOnBoot: document.getElementById('chkAutoStealthBoot').checked,
+    autoSoundHaOnBoot: document.getElementById('chkAutoSoundHaBoot').checked,
+    autoMotionOnBoot: document.getElementById('chkAutoMotionBoot').checked
   };
   await apiPost('/api/settings', payload);
   toast('配置已保存，正在刷新列表...');

@@ -13,7 +13,7 @@ class BootReceiver : BroadcastReceiver() {
         if (action == Intent.ACTION_BOOT_COMPLETED || action == "android.intent.action.QUICKBOOT_POWERON") {
             val config = ConfigStore(context).get()
             if (config.autoStartOnBoot) {
-                OverlayService.start(context)
+                OverlayService.start(context, fromBoot = true)
             }
         }
     }

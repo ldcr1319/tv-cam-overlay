@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -35,6 +37,7 @@ import com.tvcam.overlay.web.LocalWebServer
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class OverlayService : Service() {
 
@@ -57,6 +60,32 @@ class OverlayService : Service() {
     private var webhookBurstStartMs: Long = 0L
     private var lastWebhookMs: Long = 0L
     private var lastWebhookPauseMs: Long = 0L
+
+    @Volatile
+    private var isDestroyed: Boolean = false
+
+    @Volatile
+    private var lastScreenOffMs: Long = 0L
+
+    private val autoResumeGen = AtomicInteger(0)
+    private var screenReceiverRegistered: Boolean = false
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    lastScreenOffMs = System.currentTimeMillis()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    val offAt = lastScreenOffMs
+                    lastScreenOffMs = 0L
+                    if (offAt > 0L && System.currentTimeMillis() - offAt >= MIN_STANDBY_WAKE_MS) {
+                        triggerAutoResumeOnBootOrWake()
+                    }
+                }
+            }
+        }
+    }
 
     @Volatile
     private var cachedGo2RtcCameras: List<CameraItem> = emptyList()
@@ -94,6 +123,7 @@ class OverlayService : Service() {
 
         startForegroundNotification()
         startWebServer(configStore.get().webPort)
+        registerScreenStateReceiver()
 
         if (configStore.get().sourceMode == SourceMode.BUILTIN_GO2RTC) {
             ioExecutor.execute {
@@ -111,10 +141,16 @@ class OverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra(EXTRA_FROM_BOOT, false) == true) {
+            triggerAutoResumeOnBootOrWake()
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        isDestroyed = true
+        autoResumeGen.incrementAndGet()
+        unregisterScreenStateReceiver()
         instance = null
         try {
             webServer?.stop()
@@ -453,6 +489,7 @@ class OverlayService : Service() {
     }
 
     fun closeOverlay() {
+        autoResumeGen.incrementAndGet()
         overlayController.hide()
         syncAudioMonitorState()
         val cfg = configStore.get()
@@ -466,6 +503,7 @@ class OverlayService : Service() {
      * 报警弹窗「一键关闭监控」：关闭悬浮窗并同时关闭动作监控与声音/HA监控总开关，弹出清晰提示告知后续开启方式。
      */
     fun disableAllMonitoringAndClose() {
+        autoResumeGen.incrementAndGet()
         val updated = configStore.update { cfg ->
             cfg.copy(
                 roi = cfg.roi.copy(enabled = false).normalized(),
@@ -544,7 +582,10 @@ class OverlayService : Service() {
         builtinAutoStopOnClose: Boolean?,
         autoStartOnBoot: Boolean?,
         externalUsername: String? = null,
-        externalPassword: String? = null
+        externalPassword: String? = null,
+        autoStealthOnBoot: Boolean? = null,
+        autoSoundHaOnBoot: Boolean? = null,
+        autoMotionOnBoot: Boolean? = null
     ): AppConfig {
         val updated = configStore.update { cfg ->
             cfg.copy(
@@ -554,7 +595,10 @@ class OverlayService : Service() {
                 externalGo2RtcPassword = externalPassword ?: cfg.externalGo2RtcPassword,
                 externalRtspPort = externalRtspPort?.coerceIn(1, 65535) ?: cfg.externalRtspPort,
                 builtinAutoStopOnClose = builtinAutoStopOnClose ?: cfg.builtinAutoStopOnClose,
-                autoStartOnBoot = autoStartOnBoot ?: cfg.autoStartOnBoot
+                autoStartOnBoot = autoStartOnBoot ?: cfg.autoStartOnBoot,
+                autoStealthOnBoot = autoStealthOnBoot ?: cfg.autoStealthOnBoot,
+                autoSoundHaOnBoot = autoSoundHaOnBoot ?: cfg.autoSoundHaOnBoot,
+                autoMotionOnBoot = autoMotionOnBoot ?: cfg.autoMotionOnBoot
             )
         }
         ioExecutor.execute {
@@ -734,16 +778,97 @@ class OverlayService : Service() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
     }
 
+    private fun registerScreenStateReceiver() {
+        if (screenReceiverRegistered) return
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            ContextCompat.registerReceiver(this, screenStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            screenReceiverRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        if (!screenReceiverRegistered) return
+        try {
+            unregisterReceiver(screenStateReceiver)
+        } catch (_: Exception) {
+        } finally {
+            screenReceiverRegistered = false
+        }
+    }
+
+    /**
+     * 冷开机或待机息屏 ≥ 10 秒后重新亮屏时，按用户配置自动恢复隐身守护、声音/HA监控、动作监控。
+     * 开机初期电视网络往往尚未就绪，因此后台带退避重试拉取摄像头列表，一旦就绪立即启动并退出。
+     */
+    private fun triggerAutoResumeOnBootOrWake() {
+        val initialCfg = configStore.get()
+        if (!initialCfg.autoStealthOnBoot && !initialCfg.autoSoundHaOnBoot && !initialCfg.autoMotionOnBoot) {
+            return
+        }
+        val updated = configStore.update { cfg ->
+            cfg.copy(
+                audioMonitor = if (cfg.autoSoundHaOnBoot) cfg.audioMonitor.copy(enabled = true).normalized() else cfg.audioMonitor,
+                roi = if (cfg.autoMotionOnBoot) cfg.roi.copy(enabled = true).normalized() else cfg.roi
+            )
+        }
+        overlayController.updateRoiConfig(updated.roi)
+        notifyListeners()
+
+        val gen = autoResumeGen.incrementAndGet()
+        ioExecutor.execute {
+            val retryDelaysMs = longArrayOf(0L, 3_000L, 5_000L, 8_000L, 12_000L, 15_000L)
+            for (delayMs in retryDelaysMs) {
+                if (delayMs > 0L) {
+                    try {
+                        Thread.sleep(delayMs)
+                    } catch (_: InterruptedException) {
+                        return@execute
+                    }
+                }
+                if (isDestroyed || gen != autoResumeGen.get()) return@execute
+
+                val curCfg = configStore.get()
+                if (curCfg.sourceMode == SourceMode.BUILTIN_GO2RTC && !builtinGo2Rtc.isRunning()) {
+                    builtinGo2Rtc.start()
+                    builtinGo2Rtc.waitUntilHealthy()
+                }
+                refreshCamerasSync()
+                if (isDestroyed || gen != autoResumeGen.get()) return@execute
+
+                if (getAllCameras().isNotEmpty()) {
+                    val latestCfg = configStore.get()
+                    if (latestCfg.audioMonitor.enabled) {
+                        syncAudioMonitorState()
+                    }
+                    if (latestCfg.autoStealthOnBoot && !overlayController.isShowing) {
+                        openCameraById(stealth = true)
+                    }
+                    notifyListeners()
+                    return@execute
+                }
+            }
+        }
+    }
+
     companion object {
         private const val NOTIFICATION_ID = 1001
         private const val MAX_ALERT_HISTORY = 30
+        private const val EXTRA_FROM_BOOT = "extra_from_boot"
+        private const val MIN_STANDBY_WAKE_MS = 10_000L
 
         @Volatile
         var instance: OverlayService? = null
             private set
 
-        fun start(context: Context) {
-            val intent = Intent(context.applicationContext, OverlayService::class.java)
+        fun start(context: Context, fromBoot: Boolean = false) {
+            val intent = Intent(context.applicationContext, OverlayService::class.java).apply {
+                if (fromBoot) putExtra(EXTRA_FROM_BOOT, true)
+            }
             ContextCompat.startForegroundService(context.applicationContext, intent)
         }
     }

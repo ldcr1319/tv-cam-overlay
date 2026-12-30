@@ -90,4 +90,22 @@ class AlertPayloadParserTest {
         assertEquals("admin", roundTrip.externalGo2RtcUsername)
         assertEquals("p@ss word", roundTrip.externalGo2RtcPassword)
     }
+
+    @Test
+    fun appConfig_roundTripsAutoResumeOnBootFlags() {
+        val defaults = AppConfig.fromJson(JSONObject())
+        assertFalse(defaults.autoStealthOnBoot)
+        assertFalse(defaults.autoSoundHaOnBoot)
+        assertFalse(defaults.autoMotionOnBoot)
+
+        val enabled = AppConfig(
+            autoStealthOnBoot = true,
+            autoSoundHaOnBoot = true,
+            autoMotionOnBoot = true
+        )
+        val parsed = AppConfig.fromJson(enabled.toJson())
+        assertTrue(parsed.autoStealthOnBoot)
+        assertTrue(parsed.autoSoundHaOnBoot)
+        assertTrue(parsed.autoMotionOnBoot)
+    }
 }

@@ -195,8 +195,22 @@ class LocalWebServer(
         val rtspPort = if (body.has("externalRtspPort")) body.optInt("externalRtspPort", cur.externalRtspPort) else null
         val autoStop = if (body.has("builtinAutoStopOnClose")) body.optBoolean("builtinAutoStopOnClose") else null
         val autoBoot = if (body.has("autoStartOnBoot")) body.optBoolean("autoStartOnBoot") else null
+        val autoStealthBoot = if (body.has("autoStealthOnBoot")) body.optBoolean("autoStealthOnBoot") else null
+        val autoSoundHaBoot = if (body.has("autoSoundHaOnBoot")) body.optBoolean("autoSoundHaOnBoot") else null
+        val autoMotionBoot = if (body.has("autoMotionOnBoot")) body.optBoolean("autoMotionOnBoot") else null
 
-        val updated = service.updateSourceSettings(mode, extUrl, rtspPort, autoStop, autoBoot, extUser, extPass)
+        val updated = service.updateSourceSettings(
+            mode = mode,
+            externalUrl = extUrl,
+            externalRtspPort = rtspPort,
+            builtinAutoStopOnClose = autoStop,
+            autoStartOnBoot = autoBoot,
+            externalUsername = extUser,
+            externalPassword = extPass,
+            autoStealthOnBoot = autoStealthBoot,
+            autoSoundHaOnBoot = autoSoundHaBoot,
+            autoMotionOnBoot = autoMotionBoot
+        )
         return okJson(JSONObject().put("config", updated.toJson()))
     }
 
